@@ -239,3 +239,79 @@ def test_required_fields_need_visible_base(field, value):
 @pytest.mark.parametrize("value", ["👩‍👩‍👧‍👦", "❤️", "е\u0301"])
 def test_visible_base_with_joiners_selectors_and_combining_marks(field, value):
     assert validate_field(field, value) == value
+
+
+@pytest.mark.parametrize(
+    "field", [Field.PROGRAM, Field.EXERCISE, Field.SET, Field.COMMENT]
+)
+@pytest.mark.parametrize("value", ["\u2800", "\u2800\u2800", " \u2800 "])
+def test_braille_blank_is_not_visible_content(field, value):
+    with pytest.raises(InputError):
+        validate_field(field, value)
+    assert validate_field(field, "жим\u2800пресс") == "жим\u2800пресс"
+
+
+@pytest.mark.parametrize("control", ["\x1c", "\x1d", "\x1e", "\x1f"])
+@pytest.mark.parametrize(
+    "template",
+    ["жим{}пресс\n10", "10{}12", "{}10", "10{}", "10\n{}\n12"],
+)
+def test_preview_does_not_consume_control_separators(control, template):
+    existing = ["8"]
+    with pytest.raises(InputError):
+        existing.extend(preview_sets(template.format(control)))
+    assert existing == ["8"]
+
+
+@pytest.mark.parametrize("separator", [" ", "\t", "\u00a0", "\u202f", "\u2003"])
+def test_numeric_preview_supported_horizontal_separators(separator):
+    assert preview_sets(f"10{separator}12") == ("10", "12")
+
+
+@pytest.mark.parametrize("separator", ["\r", "\n", "\r\n", "\x85", "\u2028", "\u2029"])
+def test_preview_supported_line_separators(separator):
+    assert preview_sets(f"10{separator}{separator}30 сек{separator}") == (
+        "10",
+        "30 сек",
+    )
+
+
+# Scotland: BLACK FLAG + tag letters g b s c t + CANCEL TAG.
+_SCOTLAND = "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"
+
+
+@pytest.mark.parametrize("field,maximum", [(Field.PROGRAM, 60), (Field.SET, 40)])
+@pytest.mark.parametrize("emoji", [_SCOTLAND, "\U0001fae9"])
+def test_tag_flags_and_new_emoji_use_consistent_unicode(field, maximum, emoji):
+    value = emoji * maximum
+    assert validate_field(field, value) == value
+    with pytest.raises(InputError) as caught:
+        validate_field(field, value + emoji)
+    assert caught.value.length == maximum + 1
+
+
+@pytest.mark.parametrize("tag", ["\U000e0067", "\U000e007f", "\U000e0001"])
+@pytest.mark.parametrize("template", ["{}", "жим{}", "{}пресс"])
+def test_unattached_tags_are_rejected(tag, template):
+    with pytest.raises(InputError):
+        validate_field(Field.PROGRAM, template.format(tag))
+
+
+@pytest.mark.parametrize("control", ["\v", "\f"])
+def test_preview_rejects_vertical_controls(control):
+    with pytest.raises(InputError):
+        preview_sets(f"10{control}12")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "\U0001f3f4\U000e0067",
+        "\U0001f3f4\U000e007f",
+        "\U0001f3f4\U000e0001\U000e007f",
+        "а\U000e0067\U000e007f",
+    ],
+)
+def test_incomplete_or_unattached_tag_sequences_are_rejected(value):
+    with pytest.raises(InputError):
+        validate_field(Field.PROGRAM, value)

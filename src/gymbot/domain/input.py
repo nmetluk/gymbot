@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from enum import StrEnum
-from unicodedata import category
 
 import regex
 
@@ -24,7 +23,25 @@ _LIMITS = {
     Field.SET: (1, 40, False),
     Field.COMMENT: (1, 500, True),
 }
-_LINE_BREAKS = frozenset("\n\r\v\f\x85\u2028\u2029")
+# Все свойства Unicode и сегментация используют данные закреплённого regex.
+_LINE_BREAKS = frozenset("\n\r\x85\u2028\u2029")
+_MULTILINE_GRAPHEMES = _LINE_BREAKS | {"\r\n"}
+_LINES = regex.compile(r"\r\n|[\n\r\x85\u2028\u2029]")
+_HORIZONTAL_SPACES = regex.compile(r"[\p{Zs}\t]+")
+_EDGE_SPACES = regex.compile(r"\A\p{White_Space}+|\p{White_Space}+\Z")
+_PRINTABLE_GRAPHEME = regex.compile(
+    r"[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}\u200d]+"
+    # Emoji tag sequence: BLACK FLAG, tag letters, CANCEL TAG.
+    r"|\U0001f3f4[\U000e0061-\U000e007a]+\U000e007f"
+)
+_VISIBLE_BASE = regex.compile(
+    r"(?![\p{Default_Ignorable_Code_Point}\u2800])[\p{L}\p{N}\p{P}\p{S}]"
+)
+
+
+def _trim(value: str) -> str:
+    # str.strip считает U+001C..001F пробелами и скрывает ошибочный ввод.
+    return _EDGE_SPACES.sub("", value)
 
 
 class InputError(ValueError):
@@ -43,29 +60,21 @@ class InputError(ValueError):
 
 def validate_field(field: Field, value: str) -> str:
     """Удалить краевые пробелы, проверить графемы и вернуть текст без нормализации."""
-    value = value.strip()
-    length = len(regex.findall(r"\X", value))
+    value = _trim(value)
+    graphemes = regex.findall(r"\X", value)
+    length = len(graphemes)
     minimum, maximum, multiline = _LIMITS[field]
     if not minimum <= length <= maximum:
         raise InputError(field, length, "Недопустимая длина.")
-    # ZWJ и combining marks нужны для видимых Unicode-графем. Остальные
-    # непечатные символы запрещены; переводы строк разрешены двум полям.
     if any(
         not (
-            char.isprintable()
-            or category(char) == "Zs"
-            or char == "\u200d"
-            or (multiline and char in "\r\n\x85\u2028\u2029")
+            _PRINTABLE_GRAPHEME.fullmatch(grapheme)
+            or (multiline and grapheme in _MULTILINE_GRAPHEMES)
         )
-        or (not multiline and char in _LINE_BREAKS)
-        for char in value
+        for grapheme in graphemes
     ):
         raise InputError(field, length, "Недопустимый символ или перенос строки.")
-    if minimum and not any(
-        category(char)[0] in "LNPS"
-        and not regex.fullmatch(r"\p{Default_Ignorable_Code_Point}", char)
-        for char in value
-    ):
+    if minimum and not any(_VISIBLE_BASE.fullmatch(char) for char in value):
         raise InputError(field, length, "Нужен хотя бы один видимый символ.")
     return value
 
@@ -79,9 +88,9 @@ def preview_sets(value: str) -> tuple[str, ...]:
     """Подготовить весь пакет атомарно, сохраняя порядок и повторы."""
     # Проверяем переносы до strip: «10 12\n» уже является списком строк.
     if any(char in _LINE_BREAKS for char in value):
-        candidates = [line for line in value.splitlines() if line.strip()]
+        candidates = [line for line in _LINES.split(value) if _trim(line)]
     else:
-        tokens = value.split()
+        tokens = _HORIZONTAL_SPACES.split(_trim(value))
         candidates = (
             tokens
             if tokens and all(regex.fullmatch(r"[0-9]+", token) for token in tokens)
