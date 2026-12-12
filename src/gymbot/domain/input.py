@@ -61,6 +61,12 @@ def validate_field(field: Field, value: str) -> str:
         for char in value
     ):
         raise InputError(field, length, "Недопустимый символ или перенос строки.")
+    if minimum and not any(
+        category(char)[0] in "LNPS"
+        and not regex.fullmatch(r"\p{Default_Ignorable_Code_Point}", char)
+        for char in value
+    ):
+        raise InputError(field, length, "Нужен хотя бы один видимый символ.")
     return value
 
 

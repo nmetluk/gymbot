@@ -2,7 +2,7 @@ name: Проверки
 on:
   pull_request:
   push:
-    branches: [codex/gym-001-domain-input]
+    branches: [main]
 permissions:
   contents: read
 jobs:

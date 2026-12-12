@@ -216,3 +216,26 @@ def test_preserve_unicode_spaces(space):
 def test_unicode_multiline_fields(field, separator):
     value = f"Первая{separator}Вторая"
     assert validate_field(field, value) == value
+
+
+@pytest.mark.parametrize(
+    "field", [Field.PROGRAM, Field.EXERCISE, Field.SET, Field.COMMENT]
+)
+@pytest.mark.parametrize(
+    "value", ["\u200d", "\ufe0f", "\u200d\ufe0f", "\u0301", "\u3164"]
+)
+def test_required_fields_need_visible_base(field, value):
+    with pytest.raises(InputError) as caught:
+        validate_field(field, value)
+    assert caught.value.field == field
+    assert caught.value.length == 1
+    assert caught.value.reason == "Нужен хотя бы один видимый символ."
+    assert value not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "field", [Field.PROGRAM, Field.EXERCISE, Field.SET, Field.COMMENT]
+)
+@pytest.mark.parametrize("value", ["👩‍👩‍👧‍👦", "❤️", "е\u0301"])
+def test_visible_base_with_joiners_selectors_and_combining_marks(field, value):
+    assert validate_field(field, value) == value
