@@ -24,7 +24,6 @@ class Screen:
 def nav(label, state):
     semantic = {
         "Назад": "back",
-        "На главную": "home",
         "Нет, назад": "back",
         "←": "page",
         "→": "page",
@@ -49,6 +48,20 @@ def nav(label, state):
         "Отменить правки": "cancel_prompt",
     }.get(label, "open")
     return Button(label, "navigate", {"target": state, "_navigation": semantic})
+
+
+def home_link():
+    return Button(
+        "На главную", "navigate", {"target": {"view": "main"}, "_navigation": "home"}
+    )
+
+
+def is_home_link(button):
+    return (
+        button.action == "navigate"
+        and button.payload.get("target") == {"view": "main"}
+        and button.payload.get("_navigation") == "home"
+    )
 
 
 def prompt(label, kind, back, **context):
