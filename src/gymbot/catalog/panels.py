@@ -13,6 +13,10 @@ from gymbot.telegram.text_pages import caption
 
 
 async def resolve(connection, callback, owner_id):
+    if callback.data and callback.data.startswith("v1.w."):
+        from gymbot.workouts.cards import resolve as resolve_work
+
+        return await resolve_work(connection, callback, owner_id)
     key = (
         (
             await connection.execute(

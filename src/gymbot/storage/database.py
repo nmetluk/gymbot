@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from gymbot.safety import Code, SafeError, protected
 
-REVISION = "0002_catalog"
+REVISION = "0003_workouts"
 
 
 def make_engine(url: str, *, options=None):

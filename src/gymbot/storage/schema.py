@@ -277,3 +277,259 @@ outbox.append_column(sa.Column("card_generation", sa.Integer))
 sa.Index("action_card", action_key.c.card_id)
 
 event.append_column(sa.Column("context", JSONB, nullable=False, server_default="{}"))
+
+# W: снимок не зависит от дальнейшего изменения/удаления строк плана.
+workout = sa.Table(
+    "workout",
+    metadata,
+    sa.Column("id", UUID(as_uuid=True), primary_key=True),
+    sa.Column(
+        "owner_id", UUID(as_uuid=True), sa.ForeignKey("account.id"), nullable=False
+    ),
+    sa.Column("program_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("program_version", sa.Integer, nullable=False),
+    sa.Column("program_name", sa.Text, nullable=False),
+    sa.Column("mode", sa.Text, nullable=False),
+    sa.Column("status", sa.Text, nullable=False, server_default="active"),
+    sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("ended_at", sa.DateTime(timezone=True)),
+    sa.Column("pending_count", sa.Integer, nullable=False),
+    sa.Column("event_seq", sa.BigInteger, nullable=False, server_default="0"),
+    sa.Column("current_slot_id", UUID(as_uuid=True)),
+    sa.UniqueConstraint("owner_id", "id"),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "program_id"], ["program.owner_id", "program.id"]
+    ),
+    sa.CheckConstraint("mode IN ('sequential','all_at_once')", name="workout_mode"),
+    sa.CheckConstraint(
+        "status IN ('active','completed','interrupted')", name="workout_status"
+    ),
+    sa.CheckConstraint("pending_count >= 0 AND event_seq >= 0", name="workout_counts"),
+    sa.CheckConstraint("(status = 'active') = (ended_at IS NULL)", name="workout_end"),
+)
+sa.Index(
+    "one_active_workout",
+    workout.c.owner_id,
+    unique=True,
+    postgresql_where=workout.c.status == "active",
+)
+sa.Index("workout_history", workout.c.owner_id, workout.c.started_at, workout.c.id)
+work_slot = sa.Table(
+    "work_slot",
+    metadata,
+    sa.Column("id", UUID(as_uuid=True), primary_key=True),
+    sa.Column("workout_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("owner_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("source_slot_id", UUID(as_uuid=True)),
+    sa.Column("exercise_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("position", sa.Integer, nullable=False),
+    sa.Column("name", sa.Text, nullable=False),
+    sa.Column("description", sa.Text, nullable=False),
+    sa.Column("rest", sa.Integer, nullable=False),
+    sa.Column("origin", sa.Text, nullable=False),
+    sa.Column("deferred", sa.Boolean, nullable=False, server_default="false"),
+    sa.Column("next_no", sa.Integer, nullable=False, server_default="1"),
+    sa.Column("version", sa.Integer, nullable=False, server_default="1"),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "workout_id"], ["workout.owner_id", "workout.id"]
+    ),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "exercise_id"], ["exercise.owner_id", "exercise.id"]
+    ),
+    sa.UniqueConstraint("workout_id", "id"),
+    sa.UniqueConstraint("owner_id", "id"),
+    sa.UniqueConstraint("workout_id", "position"),
+    sa.CheckConstraint(
+        "position > 0 AND next_no > 0 AND version > 0 AND rest BETWEEN 0 AND 3600",
+        name="work_slot_values",
+    ),
+    sa.CheckConstraint("origin IN ('plan','extra')", name="work_slot_origin"),
+)
+# Цикл workout/current_slot — добавляется после создания обеих таблиц.
+workout.append_constraint(
+    sa.ForeignKeyConstraint(
+        ["id", "current_slot_id"],
+        ["work_slot.workout_id", "work_slot.id"],
+        name="workout_current_slot",
+        use_alter=True,
+        deferrable=True,
+        initially="DEFERRED",
+    )
+)
+work_set = sa.Table(
+    "work_set",
+    metadata,
+    sa.Column("id", UUID(as_uuid=True), primary_key=True),
+    sa.Column(
+        "slot_id", UUID(as_uuid=True), sa.ForeignKey("work_slot.id"), nullable=False
+    ),
+    sa.Column("position", sa.Integer, nullable=False),
+    sa.Column("source_set_id", UUID(as_uuid=True)),
+    sa.Column("origin", sa.Text, nullable=False),
+    sa.Column("plan_raw", sa.Text, nullable=False),
+    sa.Column("status", sa.Text, nullable=False, server_default="waiting"),
+    sa.Column("actual_raw", sa.Text),
+    sa.Column("reps", sa.Numeric(40, 0)),
+    sa.Column("weight", sa.Numeric(80, 40)),
+    sa.Column("credited_at", sa.DateTime(timezone=True)),
+    sa.Column("credited_seq", sa.BigInteger),
+    sa.Column("revision", sa.Integer, nullable=False, server_default="0"),
+    sa.UniqueConstraint("slot_id", "position"),
+    sa.CheckConstraint("position > 0 AND revision >= 0", name="work_set_numbers"),
+    sa.CheckConstraint(
+        "status IN ('waiting','done','skipped')", name="work_set_status"
+    ),
+    sa.CheckConstraint("origin IN ('plan','extra')", name="work_set_origin"),
+    sa.CheckConstraint(
+        "(status = 'done') = (actual_raw IS NOT NULL "
+        "AND credited_at IS NOT NULL AND credited_seq IS NOT NULL)",
+        name="work_set_fact",
+    ),
+)
+sa.Index("work_set_next", work_set.c.slot_id, work_set.c.status, work_set.c.position)
+workout_queue = sa.Table(
+    "workout_queue",
+    metadata,
+    sa.Column(
+        "workout_id", UUID(as_uuid=True), sa.ForeignKey("workout.id"), primary_key=True
+    ),
+    sa.Column("slot_id", UUID(as_uuid=True), primary_key=True),
+    sa.Column("rank", sa.BigInteger, nullable=False),
+    sa.ForeignKeyConstraint(
+        ["workout_id", "slot_id"], ["work_slot.workout_id", "work_slot.id"]
+    ),
+    sa.UniqueConstraint("workout_id", "rank", deferrable=True, initially="DEFERRED"),
+)
+work_revision = sa.Table(
+    "work_revision",
+    metadata,
+    sa.Column(
+        "set_id", UUID(as_uuid=True), sa.ForeignKey("work_set.id"), primary_key=True
+    ),
+    sa.Column("revision", sa.Integer, primary_key=True),
+    sa.Column("previous_revision", sa.Integer),
+    sa.Column(
+        "author_id", UUID(as_uuid=True), sa.ForeignKey("account.id"), nullable=False
+    ),
+    sa.Column("before", JSONB, nullable=False),
+    sa.Column("after", JSONB, nullable=False),
+    sa.Column("changed_at", sa.DateTime(timezone=True), nullable=False),
+)
+work_timer = sa.Table(
+    "work_timer",
+    metadata,
+    sa.Column(
+        "workout_id", UUID(as_uuid=True), sa.ForeignKey("workout.id"), primary_key=True
+    ),
+    sa.Column("generation", sa.BigInteger, nullable=False, server_default="0"),
+    sa.Column("source_set_id", UUID(as_uuid=True), sa.ForeignKey("work_set.id")),
+    sa.Column("due_at", sa.DateTime(timezone=True)),
+    sa.Column("status", sa.Text, nullable=False, server_default="cancelled"),
+    sa.CheckConstraint(
+        "generation >= 0 AND status IN ('pending','cancelled','sent','expired')",
+        name="work_timer_values",
+    ),
+)
+work_card = sa.Table(
+    "work_card",
+    metadata,
+    sa.Column("id", UUID(as_uuid=True), primary_key=True),
+    sa.Column("owner_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("slot_id", UUID(as_uuid=True), nullable=False, unique=True),
+    sa.Column("chat_id", sa.BigInteger, nullable=False),
+    sa.Column("message_id", sa.BigInteger),
+    sa.Column("generation", sa.Integer, nullable=False, server_default="1"),
+    sa.Column("version", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("text", sa.Text, nullable=False, server_default=""),
+    sa.Column("keyboard", JSONB, nullable=False, server_default="{}"),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "slot_id"], ["work_slot.owner_id", "work_slot.id"]
+    ),
+    sa.UniqueConstraint("owner_id", "id"),
+)
+work_key = sa.Table(
+    "work_key",
+    metadata,
+    sa.Column("token", sa.Text, primary_key=True),
+    sa.Column("owner_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("card_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("generation", sa.Integer, nullable=False),
+    sa.Column("version", sa.Integer, nullable=False),
+    sa.Column("slot_version", sa.Integer, nullable=False),
+    sa.Column("action", sa.Text, nullable=False),
+    sa.Column("payload", JSONB, nullable=False),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "card_id"], ["work_card.owner_id", "work_card.id"]
+    ),
+)
+sa.Index("work_key_card", work_key.c.card_id)
+work_change = sa.Table(
+    "work_change",
+    metadata,
+    sa.Column(
+        "workout_id", UUID(as_uuid=True), sa.ForeignKey("workout.id"), primary_key=True
+    ),
+    sa.Column("seq", sa.BigInteger, primary_key=True),
+    sa.Column("kind", sa.Text, nullable=False),
+    sa.Column("changed_at", sa.DateTime(timezone=True), nullable=False),
+)
+outbox.append_column(
+    sa.Column(
+        "work_card_id",
+        UUID(as_uuid=True),
+        sa.ForeignKey("work_card.id", name="outbox_work_card_fk"),
+    )
+)
+event.append_column(
+    sa.Column(
+        "workout_id",
+        UUID(as_uuid=True),
+        sa.ForeignKey("workout.id", name="event_workout_fk"),
+    )
+)
+event.append_column(sa.Column("workout_seq", sa.BigInteger))
+sa.Index("event_workout_seq", event.c.workout_id, event.c.workout_seq, unique=True)
+work_transfer = sa.Table(
+    "work_transfer",
+    metadata,
+    sa.Column(
+        "workout_id", UUID(as_uuid=True), sa.ForeignKey("workout.id"), primary_key=True
+    ),
+    sa.Column(
+        "program_id", UUID(as_uuid=True), sa.ForeignKey("program.id"), nullable=False
+    ),
+    sa.Column("selected", JSONB, nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+outbox.append_column(sa.Column("entities", JSONB))
+
+workout.append_constraint(
+    sa.CheckConstraint(
+        "status != 'completed' OR pending_count = 0", name="completed_empty"
+    )
+)
+workout.append_constraint(
+    sa.CheckConstraint(
+        "status = 'active' OR current_slot_id IS NULL", name="terminal_no_current"
+    )
+)
+work_set.append_constraint(
+    sa.CheckConstraint(
+        "status = 'done' OR (actual_raw IS NULL AND reps IS NULL "
+        "AND weight IS NULL AND credited_at IS NULL AND credited_seq IS NULL)",
+        name="nonfact_empty",
+    )
+)
+work_revision.append_constraint(
+    sa.CheckConstraint(
+        "revision > 0 AND (previous_revision IS NULL "
+        "OR previous_revision = revision - 1)",
+        name="revision_chain",
+    )
+)
+event.append_constraint(
+    sa.CheckConstraint(
+        "(workout_id IS NULL) = (workout_seq IS NULL)", name="event_workout_pair"
+    )
+)

@@ -5,18 +5,21 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from gymbot.catalog.editor import Editor
 from gymbot.catalog.repository import CatalogError, Repository
+from gymbot.clock import SystemClock
 from gymbot.domain import Field, validate_field
 from gymbot.storage.schema import account, exercise, plan_slot, program
 from gymbot.telegram.catalog_ui import Views, nav
 from gymbot.telegram.text_pages import pages
+from gymbot.workouts.dialogue import WorkoutDialogue
 
 
 class Catalogue:
-    def __init__(self, connection, owner, state):
+    def __init__(self, connection, owner, state, now=None):
         self.connection, self.owner = connection, owner
         self.repo = Repository(connection, owner["id"])
         self.editor = Editor(self.repo)
         self.state = deepcopy(state) if state else {"view": "main"}
+        self.work = WorkoutDialogue(self, now or SystemClock().now())
 
     async def check_context(self, context):
         for table, field, key in (
@@ -29,7 +32,12 @@ class Catalogue:
                     raise CatalogError("Объект изменён. Откройте актуальную версию.")
 
     async def render(self):
-        screen = await Views(self.repo, self.editor, self.owner).render(self.state)
+        if self.state.get("view") == "workout":
+            screen = await self.work.render()
+        else:
+            screen = await Views(self.repo, self.editor, self.owner).render(self.state)
+            if self.state.get("view", "main") == "main":
+                screen = await self.work.augment(screen)
         content = pages(screen.text)
         page = max(0, min(self.state.get("text_page", 0), len(content) - 1))
         self.state["text_page"] = page
@@ -45,6 +53,9 @@ class Catalogue:
 
     async def execute(self, action=None, payload=None, text=None):
         data = payload or {}
+        handled = await self.work.execute(action, data, text)
+        if handled is not None:
+            return handled
         await self.check_context(data)
         if text is not None:
             if text == "/start":

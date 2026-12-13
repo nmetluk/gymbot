@@ -17,6 +17,7 @@ from gymbot.safety import Code, Outcome, emit, protected
 from gymbot.storage.events import write_event
 from gymbot.storage.schema import account, dialog, outbox, poll_cursor, processed_update
 from gymbot.telegram.messages import INTRODUCTION, PRIVATE_ONLY
+from gymbot.telegram.text_pages import pages
 
 # Telegram может переиспользовать ID спустя неделю по своему времени.
 # Получение могло запоздать до 24 ч; ещё сутки запаса покрывают long polling
@@ -111,6 +112,7 @@ class Application:
                 return "duplicate"
 
             owner_id, response, panel = None, None, None
+            work_panels, workout_summary, work_change = [], None, None
             show_menu = False
             reason = "unsupported"
             callback = update.callback_query
@@ -185,7 +187,7 @@ class Application:
                             .one()
                         )
                         source_state = current["state"]
-                        catalogue = Catalogue(connection, owner, source_state)
+                        catalogue = Catalogue(connection, owner, source_state, now)
                         action, action_payload = None, {}
                         valid_callback = not callback
                         try:
@@ -197,7 +199,11 @@ class Application:
                                         key["action"],
                                         key["payload"],
                                     )
-                                    event_kind = "catalog." + key["action"]
+                                    event_kind = (
+                                        "workout." + key["action"][2:]
+                                        if key["action"].startswith("w_")
+                                        else "catalog." + key["action"]
+                                    )
                                     event_context = {
                                         name: key["payload"][name]
                                         for name in (
@@ -205,6 +211,8 @@ class Application:
                                             "exercise_id",
                                             "slot_id",
                                             "editor_id",
+                                            "workout_id",
+                                            "set_id",
                                         )
                                         if key["payload"].get(name)
                                     }
@@ -213,7 +221,12 @@ class Application:
                                     )
                                 else:
                                     text = message.text or ""
-                                    if text.split(" ", 1)[0] in ("/start", "/train"):
+                                    if text.split(" ", 1)[0] in (
+                                        "/start",
+                                        "/train",
+                                        "/resume",
+                                        "/result",
+                                    ):
                                         text = text.split(" ", 1)[0]
                                     if current["state"].get(
                                         "view"
@@ -221,8 +234,35 @@ class Application:
                                         event_kind = (
                                             "catalog.input." + current["state"]["kind"]
                                         )
+                                    if current["state"].get(
+                                        "view"
+                                    ) == "workout" and not text.startswith("/"):
+                                        event_kind = (
+                                            "workout.input." + current["state"]["step"]
+                                        )
                                     reason = await catalogue.execute(text=text)
                                 screen = await catalogue.render()
+                                work_panels = await catalogue.work.prepared()
+                                work_change = catalogue.work.repo.changed
+                                if catalogue.work.repo.closed:
+                                    closed = await catalogue.work.repo.get(
+                                        catalogue.work.repo.closed
+                                    )
+                                    workout_summary = (
+                                        closed["id"],
+                                        await catalogue.work.summary(
+                                            closed, congratulate=True
+                                        ),
+                                    )
+                                for state, prefix in (
+                                    (source_state, "from"),
+                                    (catalogue.state, "to"),
+                                ):
+                                    if state.get("view") == "workout":
+                                        event_context[prefix + "_step"] = state["step"]
+                                        for field in ("workout_id", "slot_id"):
+                                            if state.get(field):
+                                                event_context[field] = state[field]
                                 context_field = {
                                     "program": "program_id",
                                     "slot": "slot_id",
@@ -233,7 +273,9 @@ class Application:
                                     event_context[context_field] = catalogue.state["id"]
                         except (CatalogError, InputError) as error:
                             reason = "validation" if valid_callback else "stale"
-                            catalogue = Catalogue(connection, owner, current["state"])
+                            catalogue = Catalogue(
+                                connection, owner, current["state"], now
+                            )
                             if valid_callback:
                                 try:
                                     screen = await catalogue.render()
@@ -312,8 +354,14 @@ class Application:
                 owner_id=owner_id,
                 update_id=update.update_id,
                 received_at=received_at,
+                workout_change=work_change,
                 outcome="cancelled"
-                if reason == "editor.cancelled"
+                if reason
+                in (
+                    "editor.cancelled",
+                    "workout.cancelled",
+                    "workout.transfer_declined",
+                )
                 else (
                     "accepted"
                     if owner_id
@@ -335,6 +383,36 @@ class Application:
                         card_generation=panel["generation"] if panel else None,
                         keyboard=panel["keyboard"] if panel else None,
                         version=panel["version"] if panel else 1,
+                        available_at=now,
+                        delivery_epoch=cursor["delivery_epoch"],
+                    )
+                )
+            for work_panel in work_panels:
+                await connection.execute(
+                    outbox.insert().values(
+                        event_id=event_id,
+                        bot_id=self.bot_id,
+                        chat_id=message.chat.id,
+                        semantic_key=f"card:{work_panel['id']}:{work_panel['generation']}:{work_panel['version']}",
+                        work_card_id=work_panel["id"],
+                        card_generation=work_panel["generation"],
+                        version=work_panel["version"],
+                        text=work_panel["text"],
+                        keyboard=work_panel["keyboard"],
+                        entities=work_panel["entities"],
+                        available_at=now,
+                        delivery_epoch=cursor["delivery_epoch"],
+                    )
+                )
+            if workout_summary:
+                identifier, summary_text = workout_summary
+                await connection.execute(
+                    outbox.insert().values(
+                        event_id=event_id,
+                        bot_id=self.bot_id,
+                        chat_id=message.chat.id,
+                        semantic_key=f"summary:{identifier}",
+                        text=pages(summary_text)[0] + "\nПолный результат: /result",
                         available_at=now,
                         delivery_epoch=cursor["delivery_epoch"],
                     )
