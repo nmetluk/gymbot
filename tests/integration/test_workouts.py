@@ -1071,3 +1071,61 @@ async def test_repeat_preview_distinguishes_single_property_change(database, pro
     else:
         assert "Программа: Круговая" in before and "Новое имя программы" in text
     assert await c.application.offset() is not None
+
+
+@pytest.mark.parametrize("caption", ["Продолжить", "Начать тренировку"])
+@pytest.mark.parametrize("active", [False, True])
+async def test_free_text_captions_in_catalogue_and_workout_input(
+    database, caption, active
+):
+    c = WorkoutClient(database)
+    if active:
+        await c.build((("15", "12"),))
+        await c.launch()
+    await c.new_program(caption)
+    assert any(p["name"] == caption for p in await rows(database, program))
+    await c.new_exercise(caption)
+    await c.add_save(("15", "12"))
+    assert (await c.current())[0].text.startswith("№")
+    if caption == "Продолжить":
+        from gymbot.storage.schema import dialog
+
+        await c.send("/start")
+        await c.click("Мои программы")
+        await c.send(caption)
+        assert (await rows(database, dialog))[0]["state"]["query"] == caption
+        await c.click("№2." if active else "№1.")
+    if not active:
+        await c.launch()
+    await c.press(1, "Другой результат")
+    await c.send(caption)
+    assert caption in (await c.current())[0].text
+    await c.click("Подтвердить")
+    assert any(i["actual_raw"] == caption for i in await rows(database, work_set))
+    assert (
+        len([w for w in await rows(database, workout) if w["status"] == "active"]) == 1
+    )
+
+
+@pytest.mark.parametrize("entry", ["inline", "reply", "command"])
+async def test_train_entries_open_same_active_hub(database, entry):
+    from gymbot.storage.schema import dialog
+
+    c = WorkoutClient(database)
+    await c.build((("15", "12"),))
+    await c.launch()
+    identifier = (await rows(database, workout))[0]["id"]
+    await c.send("/start")
+    if entry == "inline":
+        await c.click("Начать тренировку")
+    else:
+        await c.send("/train" if entry == "command" else "Начать тренировку")
+    state = (await rows(database, dialog))[0]["state"]
+    assert (state["view"], state["step"], state["workout_id"]) == (
+        "workout",
+        "hub",
+        str(identifier),
+    )
+    await c.button("Прервать")
+    await c.button("Восстановить карточки")
+    assert len(await rows(database, workout)) == 1

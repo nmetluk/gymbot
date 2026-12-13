@@ -85,21 +85,31 @@ class WorkoutDialogue:
         return screen
 
     async def execute(self, action, data, text):
-        accepts_text = self.state.get("view") == "workout" and self.state.get(
-            "step"
-        ) in {
-            "fact_input",
-            "add_custom",
-            "extra_name",
-            "extra_description",
-            "extra_sets",
-            "copy_input",
-        }
-        if text == "/resume" or (text == "Продолжить" and not accepts_text):
+        accepts_text = self.state.get("view") == "input" or (
+            self.state.get("view") == "workout"
+            and self.state.get("step")
+            in {
+                "fact_input",
+                "add_custom",
+                "extra_name",
+                "extra_description",
+                "extra_sets",
+                "copy_input",
+            }
+        )
+        if text == "/resume" or (
+            text == "Продолжить"
+            and not accepts_text
+            and self.state.get("view") == "workout"
+        ):
             action = "w_resume"
         elif text == "/result":
             action = "w_result"
-        elif text == "/train" or (text == "Начать тренировку" and not accepts_text):
+        elif (
+            action == "train"
+            or text == "/train"
+            or (text == "Начать тренировку" and not accepts_text)
+        ):
             active = await self.repo.active()
             if not active:
                 return None
