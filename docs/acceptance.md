@@ -214,3 +214,10 @@ available_at. `test_first_card_inflight_refresh_repaints_known_binding_once`
 проверяет один новый send и последующую правку подтверждённого message_id при
 смене кадра во время HTTP. `test_history_large_grapheme_name_respects_actual_page_prefix`
 проверяет имя программы 55 графем/4070 UTF-16 и все страницы с реальным заголовком.
+
+
+`test_error_notice_preserves_long_note_and_page_navigation`: заметка 449 графем /
+4041 UTF-16, ошибка пустого ввода, полный доступ по страницам, прежние данные и
+очистка уведомления после корректного ввода. `test_final_message_keeps_content_with_all_prefixes_and_unicode`
+проверяет введение + ошибку + подпись страницы вместе, целые ASCII/astral строки,
+разбиение только превышающей лимит строки и отсутствие потери символов.

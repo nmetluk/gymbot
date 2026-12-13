@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from gymbot.catalog.dialogue import Catalogue
 from gymbot.catalog.journal import navigation_context
 from gymbot.catalog.panels import present, resolve
+from gymbot.catalog.rendering import clear_notices
 from gymbot.catalog.repository import CatalogError
 from gymbot.clock import SystemClock
 from gymbot.delivery.progress import refresh as refresh_progress
@@ -354,7 +355,7 @@ class Application:
                         except (CatalogError, InputError) as error:
                             reason = "validation" if valid_callback else "stale"
                             catalogue = Catalogue(
-                                connection, owner, current["state"], now
+                                connection, owner, clear_notices(current["state"]), now
                             )
                             if valid_callback:
                                 try:
@@ -362,7 +363,8 @@ class Application:
                                 except CatalogError:
                                     catalogue.state = {"view": "main"}
                                     screen = await catalogue.render()
-                                screen.text = str(error) + "\n\n" + screen.text
+                                catalogue.state["_notice"] = str(error)
+                                catalogue.state["text_page"] = 0
                         event_context.update(
                             navigation_context(
                                 source_state,
@@ -375,7 +377,9 @@ class Application:
                         if valid_callback:
                             if first:
                                 screen.text = INTRODUCTION + screen.text
-                            panel = await present(connection, owner, screen)
+                            panel = await present(
+                                connection, owner, screen, finalize=catalogue.finalize
+                            )
                             response = screen.text
                             show_menu = reason == "start"
                             await connection.execute(

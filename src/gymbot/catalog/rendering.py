@@ -1,0 +1,44 @@
+"""Последняя сборка текста после ошибок и введения, до привязки кнопок."""
+
+from gymbot.telegram.catalog_ui import nav
+from gymbot.telegram.messages import INTRODUCTION
+from gymbot.telegram.text_pages import pages, units
+
+NOTICE_FIELDS = frozenset({"_notice", "_introduction"})
+
+
+def clear_notices(value):
+    if isinstance(value, dict):
+        return {
+            key: clear_notices(item)
+            for key, item in value.items()
+            if key not in NOTICE_FIELDS
+        }
+    if isinstance(value, list):
+        return [clear_notices(item) for item in value]
+    return value
+
+
+def finalize(screen, state):
+    body = screen.text
+    if body.startswith(INTRODUCTION):
+        state["_introduction"] = True
+        body = body[len(INTRODUCTION) :]
+    prefix = INTRODUCTION if state.get("_introduction") else ""
+    if state.get("_notice"):
+        prefix += state["_notice"] + "\n\n"
+    content = pages(prefix + body, limit=4096)
+    page = max(0, min(state.get("text_page", 0), len(content) - 1))
+    state["text_page"] = page
+    screen.text = content[page]
+    if len(content) > 1:
+        caption = f"\nТекст: {page + 1}/{len(content)}"
+        if units(screen.text + caption) <= 4096:
+            screen.text += caption
+        navigation = []
+        if page:
+            navigation.append(nav("Текст ←", dict(state, text_page=page - 1)))
+        if page + 1 < len(content):
+            navigation.append(nav("Текст →", dict(state, text_page=page + 1)))
+        screen.rows.append(navigation)
+    return screen

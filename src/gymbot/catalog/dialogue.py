@@ -4,13 +4,13 @@ from copy import deepcopy
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from gymbot.catalog.editor import Editor
+from gymbot.catalog.rendering import clear_notices, finalize
 from gymbot.catalog.repository import CatalogError, Repository
 from gymbot.clock import SystemClock
 from gymbot.domain import Field, validate_field
 from gymbot.reports.dialogue import Reports
 from gymbot.storage.schema import account, exercise, plan_slot, program
-from gymbot.telegram.catalog_ui import Button, Views, nav
-from gymbot.telegram.text_pages import pages, units
+from gymbot.telegram.catalog_ui import Button, Views
 from gymbot.workouts.dialogue import WorkoutDialogue
 
 
@@ -64,34 +64,16 @@ class Catalogue:
                     )
                 ]
             )
-        if self.state.get("view") == "reports" and units(screen.text) <= 4096:
-            return screen
-        content = pages(
-            screen.text, limit=4096 if self.state.get("view") == "reports" else 3800
-        )
-        if self.state.get("view") == "reports" and len(content) > 1:
-            limit = 4096
-            while True:
-                prefix = f"Текст: {len(content)}/{len(content)}\n"
-                adjusted = 4096 - units(prefix)
-                if adjusted >= limit:
-                    break
-                limit = adjusted
-                content = pages(screen.text, limit=limit)
-        page = max(0, min(self.state.get("text_page", 0), len(content) - 1))
-        self.state["text_page"] = page
-        if len(content) > 1:
-            screen.text = f"Текст: {page + 1}/{len(content)}\n" + content[page]
-            navigation = []
-            if page:
-                navigation.append(nav("Текст ←", dict(self.state, text_page=page - 1)))
-            if page + 1 < len(content):
-                navigation.append(nav("Текст →", dict(self.state, text_page=page + 1)))
-            screen.rows.append(navigation)
         return screen
+
+    def finalize(self, screen):
+        return finalize(screen, self.state)
 
     async def execute(self, action=None, payload=None, text=None):
         data = payload or {}
+        if not (action == "navigate" and data.get("_navigation") == "text_page"):
+            self.state = clear_notices(self.state)
+            data = clear_notices(data)
         reported = await self.reports.execute(action, data, text)
         if reported is not None:
             return reported

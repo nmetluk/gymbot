@@ -87,7 +87,7 @@ async def resolve(connection, callback, owner_id):
     return key
 
 
-async def present(connection, owner, screen):
+async def present(connection, owner, screen, *, finalize=None):
     await connection.execute(
         insert(card)
         .values(id=uuid4(), owner_id=owner["id"], chat_id=owner["private_chat_id"])
@@ -135,6 +135,8 @@ async def present(connection, owner, screen):
             )
             if unseen_intro and not screen.text.startswith(INTRODUCTION):
                 screen.text = INTRODUCTION + screen.text
+    if finalize is not None:
+        screen = finalize(screen)
     version = panel["version"] + 1
     # Строгие ключи относятся только к текущей версии; relaxed живут ровно
     # до закрытия того же редактора и переиспользуются при его перерисовке.

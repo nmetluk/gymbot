@@ -1014,3 +1014,38 @@ async def test_history_large_grapheme_name_respects_actual_page_prefix(database)
         ):
             break
         await c.click("Текст →")
+
+
+async def test_error_notice_preserves_long_note_and_page_navigation(database):
+    c = DeliveryClient(database)
+    await c.build((("15",),))
+    await c.launch()
+    await c.click("Комментарий к тренировке")
+    value = ("а" + "\u0301" * 8) * 449
+    assert len(value) == 4041
+    await c.send(value)
+    await c.click("Сохранить комментарий")
+    await c.click("Комментарий к тренировке")
+    await c.send(" ")
+    assert "Недопустимая длина" in await text(c)
+    content = []
+    for _ in range(10):
+        message, _ = await c.current()
+        assert len(message.text.encode("utf-16-le")) // 2 <= 4096
+        content.append(message.text)
+        if not any(
+            b["text"] == "Текст →"
+            for row in message.keyboard["inline_keyboard"]
+            for b in row
+        ):
+            break
+        await c.click("Текст →")
+    assert any(value in page for page in content)
+    assert (await rows(database, work_note))[0]["text"] == value
+    await c.send(" ")
+    assert "Недопустимая длина" in await text(c)
+    assert len((await text(c)).encode("utf-16-le")) // 2 <= 4096
+    await c.send("Исправлено")
+    assert "Недопустимая длина" not in await text(c)
+    await c.click("Сохранить комментарий")
+    assert (await rows(database, work_note))[0]["text"] == "Исправлено"
