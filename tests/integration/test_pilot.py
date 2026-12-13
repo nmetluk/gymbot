@@ -283,7 +283,17 @@ async def build_user(c, user, values):
     await c.click("Все сразу", user=user)
 
 
-async def test_real_encrypted_backup_restore_deletion_and_fencing(database, tmp_path):
+@pytest.mark.parametrize(
+    "source_revision",
+    [
+        "0006_reports_navigation",
+        "0007_pilot",
+        "0008_input_cleanup",
+    ],
+)
+async def test_real_encrypted_backup_restore_deletion_and_fencing(
+    database, tmp_path, source_revision
+):
     from datetime import timedelta
     from time import perf_counter
     from uuid import uuid4
@@ -336,9 +346,7 @@ async def test_real_encrypted_backup_restore_deletion_and_fencing(database, tmp_
     async with database.begin() as conn:
         schema = await conn.scalar(sa.text("SELECT current_schema()"))
         await conn.run_sync(
-            lambda sync: command.downgrade(
-                alembic_config(sync), "0006_reports_navigation"
-            )
+            lambda sync: command.downgrade(alembic_config(sync), source_revision)
         )
     archive = tmp_path / "synthetic.pg.enc"
     await backup(database, archive, b"B" * 32, c.clock.now())
@@ -367,10 +375,7 @@ async def test_real_encrypted_backup_restore_deletion_and_fencing(database, tmp_
         report = await restore(
             target, archive, b"B" * 32, ledger, c.clock.now() + timedelta(seconds=1)
         )
-        assert (
-            report["revision"] == "0006_reports_navigation"
-            and report["erased_profiles"] == 1
-        )
+        assert report["revision"] == source_revision and report["erased_profiles"] == 1
         assert perf_counter() - started < 4 * 3600
         assert {o["telegram_user_id"] for o in await rows(target, account)} == {
             202,
@@ -559,7 +564,9 @@ async def test_deleted_candidate_is_normal_during_delivery_maintenance(
 
         async def deleting_context(conn, job):
             async with database.begin() as other:
-                owner = (await other.execute(sa.select(account))).mappings().one()
+                owner = (await other.execute(sa.select(account))).mappings().first()
+                if owner is None:
+                    return await original(conn, job)
                 # Внешний SQL в обход protocol guard: проверяем пропавшую строку.
                 await erase_rows(other, owner)
             return await original(conn, job)
@@ -769,7 +776,7 @@ async def test_real_pg_cli_encoded_password_backup_and_restore(database, tmp_pat
             try:
                 assert (await restore(operator, archive, b"B" * 32, ledger))[
                     "revision"
-                ] == "0007_pilot"
+                ] == "0008_input_cleanup"
             finally:
                 await operator.dispose()
     finally:

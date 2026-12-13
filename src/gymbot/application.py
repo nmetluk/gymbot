@@ -13,6 +13,7 @@ from gymbot.catalog.panels import present, resolve
 from gymbot.catalog.rendering import clear_notices
 from gymbot.catalog.repository import CatalogError
 from gymbot.clock import SystemClock
+from gymbot.delivery.input_cleanup import enqueue as enqueue_input_cleanup
 from gymbot.delivery.progress import refresh as refresh_progress
 from gymbot.domain import InputError
 from gymbot.safety import Code, Outcome, emit, protected
@@ -621,6 +622,17 @@ class Application:
                     work_id=identifier,
                     text=summary_text,
                 )
+            await enqueue_input_cleanup(
+                connection,
+                message=message,
+                callback=callback,
+                reason=reason,
+                owner_id=owner_id,
+                bot_id=self.bot_id,
+                event_id=event_id,
+                epoch=cursor["delivery_epoch"],
+                now=now,
+            )
             await connection.execute(
                 poll_cursor.update()
                 .where(poll_cursor.c.bot_id == self.bot_id)

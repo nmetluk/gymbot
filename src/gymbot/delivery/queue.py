@@ -54,6 +54,7 @@ async def record(c, job, now, status, reason="transport", details=None):
         update_id=original["update_id"],
         context={
             "job_id": job["id"],
+            "job_kind": job["kind"],
             "version": job["version"],
             "delivery_epoch": job["delivery_epoch"],
             **(details or {}),
@@ -141,6 +142,8 @@ async def invalid(c, job, ctx, now):
     )
     if epoch != job["delivery_epoch"]:
         return "suppressed_restore"
+    if job["kind"] == "delete_input" and job["delete_before"] <= now:
+        return "cancelled"
     panel, work = ctx["panel"], ctx["work"]
     if panel is not None and job["kind"] != "progress":
         if panel["generation"] != job["card_generation"]:
