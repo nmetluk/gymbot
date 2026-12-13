@@ -2,7 +2,7 @@
 
 import sqlalchemy as sa
 
-from gymbot.delivery.queue import lock_context, one, settle
+from gymbot.delivery.queue import DELETE_KINDS, lock_context, one, settle
 from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import outbox, poll_cursor, work_timer
 
@@ -47,7 +47,7 @@ async def expire(c, bot_id, now, *, epoch):
             )
             continue
         panel = ctx["panel"]
-        if job["kind"] == "delete_input":
+        if job["kind"] in DELETE_KINDS:
             if job["attempts"] < 5:
                 await c.execute(
                     outbox.update()

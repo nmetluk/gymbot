@@ -87,7 +87,7 @@ async def resolve(connection, callback, owner_id):
     return key
 
 
-async def present(connection, owner, screen, *, finalize=None):
+async def present(connection, owner, screen, *, finalize=None, replace=False):
     await connection.execute(
         insert(card)
         .values(id=uuid4(), owner_id=owner["id"], chat_id=owner["private_chat_id"])
@@ -102,6 +102,30 @@ async def present(connection, owner, screen, *, finalize=None):
         .mappings()
         .one()
     )
+    in_flight = False
+    if replace and panel["message_id"] is None:
+        in_flight = await connection.scalar(
+            sa.select(
+                sa.exists().where(
+                    outbox.c.card_id == panel["id"],
+                    outbox.c.card_generation == panel["generation"],
+                    outbox.c.status == "sending",
+                    outbox.c.dispatch_admitted,
+                )
+            )
+        )
+    if replace and (panel["message_id"] is not None or in_flight):
+        reset = dict(
+            generation=panel["generation"] + 1,
+            message_id=None,
+            sent_text=None,
+            sent_entities=None,
+            sent_version=None,
+        )
+        await connection.execute(
+            card.update().where(card.c.id == panel["id"]).values(**reset)
+        )
+        panel = dict(panel, **reset)
     if panel["message_id"] is None:
         uncertain = await connection.scalar(
             sa.select(outbox.c.id)
