@@ -389,6 +389,7 @@ class WorkoutViews:
             return Screen("Выберите выполненный подход по номеру.", rows + [[back]])
         if step == "skip_prompt":
             return Screen(
+                f"{slot['position']}. {slot['name']}\n"
                 f"Пропустить подход №{s['number']} ({s['old']})?",
                 [
                     [button("Да, пропустить", "skip", **context, set_id=s["set_id"])],
@@ -430,6 +431,7 @@ class WorkoutViews:
             )
         if step == "add_prompt":
             return Screen(
+                f"{slot['position']}. {slot['name']}\n"
                 "Дополнительный подход в конец упражнения:",
                 [
                     [button("Повторить последнее", "add_repeat", **context)],
