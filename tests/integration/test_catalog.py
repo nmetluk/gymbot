@@ -1008,3 +1008,38 @@ async def test_audit_p5_journal_reconstructs_route_and_distinguishes_outcomes(da
     assert "synthetic_private_query" not in json.dumps(
         [dict(row) for row in journal], default=str
     )
+
+
+async def test_audit_p5_cancelled_and_completed_search_have_distinct_navigation(
+    database,
+):
+    from gymbot.storage.schema import event
+
+    client = Client(database)
+
+    async def latest():
+        journal = [
+            row for row in await rows(database, event) if row["source"] == "telegram"
+        ]
+        return max(journal, key=lambda row: row["update_id"])
+
+    await client.send("/start")
+    await client.click("Мои программы")
+    await client.click("Поиск")
+    await client.click("Назад")
+    record = await latest()
+    assert record["context"]["navigation"] == "back"
+    assert record["context"]["from_screen"] == "input"
+    assert record["context"]["to_screen"] == "programs"
+    await client.click("Поиск")
+    await client.send("/start")
+    record = await latest()
+    assert record["context"]["navigation"] == "open"
+    assert record["context"]["to_screen"] == "main"
+    await client.click("Мои программы")
+    await client.click("Поиск")
+    await client.send("synthetic_completed_query")
+    record = await latest()
+    assert record["context"]["navigation"] == "search"
+    assert record["type"] == "catalog.input.search"
+    assert "synthetic_completed_query" not in str(record)

@@ -53,18 +53,20 @@ def navigation_context(source, target, action, payload, reason):
         semantic = "unsupported"
     elif reason == "editor.cancelled":
         semantic = "cancel"
-    elif reason == "catalog.search" or (
-        source.get("view") == "input" and source.get("kind") == "search"
-    ):
-        semantic = "search"
     elif action == "navigate":
         semantic = payload.get(
             "_navigation", "back" if payload == source.get("back") else "open"
         )
+    elif reason in ("start", "catalog.open"):
+        semantic = "open"
+    elif reason == "catalog.search" or (
+        reason == "catalog.input"
+        and source.get("view") == "input"
+        and source.get("kind") == "search"
+    ):
+        semantic = "search"
     elif source.get("view") == "input":
         semantic = "input"
-    elif reason == "start":
-        semantic = "open"
     else:
         semantic = "action"
     return {
