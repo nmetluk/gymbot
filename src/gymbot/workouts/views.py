@@ -105,7 +105,8 @@ class WorkoutViews:
                 [
                     nav(
                         "Назад",
-                        {
+                        s.get("back")
+                        or {
                             "view": "program",
                             "id": s["program_id"],
                             "back": {"view": "programs"},
