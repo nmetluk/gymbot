@@ -87,7 +87,7 @@ async def test_uncertain_first_send_recovers_privacy_once(database, legacy):
         assert recovered.text == f"{WELCOME}\n\n{PRIVACY}{version_line}"
         await c.send("/start")
         current, current_mid = await c.current()
-        assert current_mid == mid
+        assert current_mid > mid
         assert current.text == f"{WELCOME}\n\n{version_line}"
     finally:
         await c.worker.close()

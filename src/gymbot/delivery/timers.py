@@ -41,6 +41,8 @@ async def resolve(connection, callback, owner_id):
     kind = await connection.scalar(
         sa.select(outbox.c.kind).where(outbox.c.id == key["outbox_id"])
     )
+    if kind == "summary" and key["token"].startswith("v1.t.h."):
+        return dict(action="summary_home", payload={})
     return dict(
         action="r_result" if kind == "summary" else "w_hub",
         payload={"workout_id": str(key["workout_id"])},

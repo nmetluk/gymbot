@@ -113,7 +113,8 @@ async def test_work_keyboard_timer_summary_and_aliases(client):
     identifier, summary = next(
         (ident, m)
         for (_, ident), m in c.transport.messages.items()
-        if "Поздравляем!" in m.text and labels(m) == ["📊 Весь результат"]
+        if "Поздравляем!" in m.text
+        and labels(m) == ["📊 Весь результат", "🏠 На главную"]
     )
     await c.update(
         c.callback(

@@ -4,6 +4,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 from gymbot.reports.metrics import duration, measure, number, totals
+from gymbot.telegram.text_pages import pages, units
 
 STATUS = {"active": "Идёт", "completed": "Завершена", "interrupted": "Прервана"}
 SET_STATUS = {"done": "Выполнен", "skipped": "Пропуск", "waiting": "Ожидает"}
@@ -99,13 +100,17 @@ async def summary(repo, work, congratulate=False):
         "В одном упражнении — " + interval_text(data["within_intervals_s"]),
         "При смене упражнения — " + interval_text(data["between_intervals_s"]),
     ]
+    blocks = {4: "📊 Выполнение", 7: "🏋️ Нагрузка", 9: "⏱ Интервалы"}
     if data["negative_intervals"]:
         lines.append(
             f"Отрицательных интервалов исключено: {data['negative_intervals']}."
         )
     notes = {n["scope"]: n for n in await repo.notes(work) if n["text"] is not None}
     if "workout" in notes:
+        blocks[len(lines)] = "📝 Заметка"
         lines.append("Заметка к тренировке: " + notes["workout"]["text"])
+    if slots:
+        blocks[len(lines)] = "📋 Упражнения и подходы"
     for slot in slots:
         lines.extend(
             [
@@ -137,9 +142,34 @@ async def summary(repo, work, congratulate=False):
             lines.append("Заметка к упражнению: " + notes[str(slot["id"])]["text"])
     achievements = (await repo.achievements()).get(work["id"], [])
     if achievements:
+        blocks[len(lines)] = "🏅 Рекорды"
         lines.append(f"Новые личные рекорды: {len(achievements)}")
         lines.extend(achievement_text(a) for a in achievements)
+    if congratulate:
+        return automatic_message(lines, blocks)
     return "\n".join(lines)
+
+
+def automatic_message(lines, blocks):
+    # Индексы помечены при построении отчёта, а не найдены в пользовательском тексте.
+    parts = []
+    entities = []
+    offset = 0
+    for i, line in enumerate(lines):
+        if i in blocks:
+            header = blocks[i]
+            parts.append("\n" + header + "\n")
+            entities.append(dict(type="bold", offset=offset + 1, length=units(header)))
+            offset += units(header) + 2
+        if i == 0:
+            entities.append(dict(type="bold", offset=0, length=units(line)))
+        parts.append(line + "\n")
+        offset += units(line) + 1
+    page = pages("".join(parts).rstrip("\n"))[0]
+    end = units(page)
+    return page + "\nПолный результат: /result", [
+        entity for entity in entities if entity["offset"] + entity["length"] <= end
+    ]
 
 
 def previous_text(entry, zone):

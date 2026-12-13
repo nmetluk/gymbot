@@ -97,6 +97,9 @@ class Catalogue:
 
     async def execute(self, action=None, payload=None, text=None):
         data = payload or {}
+        if action == "summary_home":
+            self.state = {"view": "main"}
+            return "start"
         if self.state.get("view") == "preview" and self.state.get("values"):
             # В 0.7.14 открытый предпросмотр хранился только в dialog.
             draft = await self.editor.active()

@@ -8,10 +8,11 @@ from uuid import uuid4
 import sqlalchemy as sa
 
 from gymbot.clock import SystemClock
-from gymbot.delivery import progress, recovery, timers
+from gymbot.delivery import chat_cleanup, progress, recovery, timers
 from gymbot.delivery.completion import complete
 from gymbot.delivery.lifecycle import SenderLifecycle
 from gymbot.delivery.queue import (
+    DELETE_KINDS,
     READY,
     budget,
     coalesce,
@@ -27,6 +28,7 @@ from gymbot.delivery.selection import ready_heads
 from gymbot.safety import Code, Outcome, correlated, emit, protected
 from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
+    card,
     delivery_budget,
     event,
     notification_key,
@@ -34,6 +36,7 @@ from gymbot.storage.schema import (
     poll_cursor,
     work_timer,
 )
+from gymbot.telegram.messages import INTRODUCTION_PREFIXES
 from gymbot.telegram.transport import Outgoing, PermanentRefusal, TemporaryRefusal
 
 LEASE_SECONDS = 30
@@ -284,7 +287,7 @@ class Worker:
         async with self.engine.begin() as c:
             await mutation_guard(c)
             if pause or (
-                job["kind"] != "delete_input"
+                job["kind"] not in DELETE_KINDS
                 and (
                     status == "retry"
                     or (job["lease_until"] <= now and job["target_message_id"])
@@ -313,19 +316,81 @@ class Worker:
                 # Удаление не отменяет реальный общий Retry-After, применённый выше.
                 return
             if (
+                job["card_id"]
+                and job["target_message_id"] is None
+                and status in {"sent", "retry", "failed"}
+                and job["text"].startswith(INTRODUCTION_PREFIXES)
+                and job["delivery_epoch"]
+                == await c.scalar(
+                    sa.select(poll_cursor.c.delivery_epoch).where(
+                        poll_cursor.c.bot_id == self.bot_id
+                    )
+                )
+            ):
+                pending = False
+                if status != "sent":
+                    # Старый отказ может прийти уже после успешного нового /start.
+                    delivered = sa.select(outbox.c.id).where(
+                        outbox.c.card_id == job["card_id"],
+                        outbox.c.delivery_epoch == job["delivery_epoch"],
+                        outbox.c.target_message_id.is_(None),
+                        outbox.c.message_id > 0,
+                        sa.or_(
+                            *(
+                                outbox.c.text.startswith(p)
+                                for p in INTRODUCTION_PREFIXES
+                            )
+                        ),
+                    )
+                    pending = not await c.scalar(sa.select(delivered.exists()))
+                if pending != ctx["panel"]["intro_pending"]:
+                    await c.execute(
+                        card.update()
+                        .where(card.c.id == job["card_id"])
+                        .values(intro_pending=pending)
+                    )
+            known_new = (
+                status == "sent"
+                and job["target_message_id"] is None
+                and (job["work_card_id"] or job["card_id"])
+            )
+            lost_lease = (
                 current["status"] != "sending"
                 or current["lease_token"] != job["lease_token"]
-            ):
+            )
+            if known_new and (lost_lease or current["lease_until"] <= now):
+                # Сохраняем адрес для уборки без восстановления прав старой аренды.
+                await c.execute(
+                    outbox.update()
+                    .where(outbox.c.id == job["id"], outbox.c.message_id.is_(None))
+                    .values(message_id=message_id)
+                )
+                await chat_cleanup.after_delivery(c, job, now)
+            # Положительный ответ для уникального send итога может прийти уже
+            # после expire. У него нет автоматического повтора или нового адресата.
+            late_summary = (
+                job["kind"] == "summary"
+                and status == "sent"
+                and (
+                    current["status"] == "uncertain"
+                    or (not lost_lease and current["lease_until"] <= now)
+                )
+                and await invalid(c, job, ctx, now) is None
+            )
+            if late_summary:
+                await record(c, job, now, "late_sent", "confirmed_summary")
+            if lost_lease and not late_summary:
                 if status == "sent":
                     await repair(c, job, ctx, now, str(job["lease_token"]))
                 return
-            if current["lease_until"] <= now:
+            if not late_summary and current["lease_until"] <= now:
                 status = (
                     ("retry" if job["attempts"] < 5 else "failed")
-                    if job["kind"] == "delete_input"
+                    if job["kind"] in DELETE_KINDS
                     else ("retry" if job["target_message_id"] else "uncertain")
                 )
-                message_id = None
+                if not known_new:
+                    message_id = None
             bad = await invalid(c, job, ctx, now)
             if bad:
                 if status == "sent":
@@ -335,6 +400,8 @@ class Worker:
                         .values(message_id=message_id)
                     )
                     await record(c, job, now, "late_sent", bad)
+                    if known_new:
+                        await chat_cleanup.after_delivery(c, job, now)
                 await settle(c, current, bad, now, "finish_fence")
                 return
             await c.execute(
@@ -349,7 +416,7 @@ class Worker:
                     force_text=job["force_text"] or status == "retry",
                 )
             )
-            if status == "retry" and not pause and job["kind"] != "delete_input":
+            if status == "retry" and not pause and job["kind"] not in DELETE_KINDS:
                 await c.execute(
                     delivery_budget.update()
                     .where(
@@ -389,6 +456,8 @@ class Worker:
                     else table.c.id == (job["work_card_id"] or job["card_id"])
                 )
                 values = dict(message_id=message_id)
+                if job["card_id"] and job["text"].startswith(INTRODUCTION_PREFIXES):
+                    values["intro_pending"] = False
                 if job["kind"] != "progress":
                     values.update(
                         sent_text=job["text"],
@@ -420,6 +489,11 @@ class Worker:
                     .where(notification_key.c.outbox_id == job["id"])
                     .values(message_id=message_id)
                 )
+            if status == "sent" and (
+                job["kind"] == "summary"
+                or (known_new and job["card_id"] and job["card_generation"] > 1)
+            ):
+                await chat_cleanup.after_delivery(c, job, now)
             await record(c, job, now, status)
 
     @protected(Code.DELIVERY)
@@ -599,7 +673,7 @@ class Worker:
                 )
                 .values(
                     next_at=now + CHAT_INTERVAL,
-                    last_was_delete=job["kind"] == "delete_input",
+                    last_was_delete=job["kind"] in DELETE_KINDS,
                 )
             )
             admitted = dict(
@@ -670,7 +744,7 @@ class Worker:
         message_id, delay = None, 1
         pause = False
         try:
-            if job["kind"] == "delete_input":
+            if job["kind"] in DELETE_KINDS:
                 await asyncio.wait_for(
                     self.transport.delete_message(
                         job["chat_id"], job["target_message_id"]
@@ -706,7 +780,7 @@ class Worker:
             status = (
                 "retry"
                 if job["target_message_id"] and job["attempts"] < 5
-                else ("failed" if job["kind"] == "delete_input" else "uncertain")
+                else ("failed" if job["kind"] in DELETE_KINDS else "uncertain")
             )
             delay = min(2 ** job["attempts"], 30)
         cancelled = None

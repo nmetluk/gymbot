@@ -450,8 +450,17 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
             and f"По плану: {sets} из {sets}. Дополнительных выполнено: 0." in j["text"]
             and f"Учтено {sets * 10} повторений в {sets} из {sets} подходов."
             in j["text"]
+            and j["entities"]
+            and j["entities"][0]["type"] == "bold"
+            and [b["text"] for row in j["keyboard"]["inline_keyboard"] for b in row]
+            == ["📊 Весь результат", "🏠 На главную"]
             and (j["chat_id"], j["message_id"]) in transport.messages
             and transport.messages[(j["chat_id"], j["message_id"])].text == j["text"]
+            and transport.messages[(j["chat_id"], j["message_id"])].entities
+            == j["entities"]
+            and transport.messages[(j["chat_id"], j["message_id"])].keyboard
+            == j["keyboard"]
+            and (j["chat_id"], j["message_id"]) not in transport.deleted
             for j in summary_jobs
         )
         per_owner = (

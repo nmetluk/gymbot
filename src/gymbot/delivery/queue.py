@@ -31,6 +31,7 @@ TERMINAL = {
     "skipped_downtime",
     "suppressed_restore",
 }
+DELETE_KINDS = ("delete_input", "delete_bot")
 READY = ("queued", "retry")
 EPOCH_START = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -153,7 +154,7 @@ async def invalid(c, job, ctx, now, *, current_epoch=None):
         )
     if epoch != job["delivery_epoch"]:
         return "suppressed_restore"
-    if job["kind"] == "delete_input" and job["delete_before"] <= now:
+    if job["kind"] in DELETE_KINDS and job["delete_before"] <= now:
         return "cancelled"
     panel, work = ctx["panel"], ctx["work"]
     if panel is not None and job["kind"] != "progress":
@@ -237,7 +238,7 @@ async def materialize(c, job, ctx):
         not progress
         and not panel["message_id"]
         and job["card_id"]
-        and job["text"].startswith(INTRODUCTION_PREFIXES)
+        and (panel["intro_pending"] or job["text"].startswith(INTRODUCTION_PREFIXES))
     ):
         text = with_introduction(text)
     values = dict(

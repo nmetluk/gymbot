@@ -14,7 +14,9 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.mark.parametrize("exit_label", ["На главную", "Назад"])
-async def test_start_updates_same_menu_with_running_version(client, exit_label):
+async def test_inline_home_edits_but_start_sends_menu_with_running_version(
+    client, exit_label
+):
     c = client
     menu = f"{WELCOME}\n\nВерсия бота: {SERVICE_VERSION}"
     await c.send("/start")
@@ -38,12 +40,13 @@ async def test_start_updates_same_menu_with_running_version(client, exit_label):
         assert "sendMessage" not in c.api.methods[mark:]
     await c.send("/start example")
     again, current_id = await c.current()
-    assert current_id == identifier
+    assert current_id > identifier
     assert again.text == menu
     assert labels(again) == labels(first)
-    assert len(c.transport.messages) == 1
+    assert (101, current_id) in c.transport.messages
     if c.api:
-        assert c.api.methods.count("sendMessage") == 1
+        assert (101, identifier) not in c.transport.messages
+        assert c.api.methods.count("sendMessage") == 2
         assert "editMessageText" in c.api.methods
 
 

@@ -83,8 +83,15 @@ async def test_long_last_value_pages_and_receipt(client):
             break
         await c.press(1, "Текст →")
     assert len(fragments) > 1 and value in "".join(fragments)
+    mid = (await c.position(1))[1]
     await c.press(1, "Подтвердить")
-    receipt, _ = await c.position(1)
+    receipt = next(
+        msg
+        for msg in c.transport.sent
+        if msg.message_id == mid and "Сохранено, подход №1" in msg.text
+    )
+    deleted = c.api.deletes if c.api else c.transport.deleted
+    assert (101, mid) in deleted
     assert units(receipt.text) <= 4096
     assert "Сохранено, подход №1" in receipt.text and "1 из 1" in receipt.text
     assert (await rows(c.engine, work_set))[0]["actual_raw"] == value

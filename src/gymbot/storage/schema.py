@@ -595,6 +595,9 @@ notification_key = sa.Table(
         ["owner_id", "workout_id"], ["workout.owner_id", "workout.id"]
     ),
 )
+card.append_column(
+    sa.Column("intro_pending", sa.Boolean, nullable=False, server_default="false")
+)
 for table in (card, work_card):
     table.append_column(sa.Column("sent_text", sa.Text))
     table.append_column(sa.Column("sent_entities", JSONB))
@@ -625,13 +628,14 @@ outbox.append_column(
 )
 outbox.append_constraint(
     sa.CheckConstraint(
-        "kind IN ('message','card','summary','timer','progress','delete_input')",
+        "kind IN ('message','card','summary','timer','progress',"
+        "'delete_input','delete_bot')",
         name="outbox_kind",
     )
 )
 outbox.append_constraint(
     sa.CheckConstraint(
-        "kind != 'delete_input' OR (target_message_id IS NOT NULL "
+        "kind NOT IN ('delete_input','delete_bot') OR (target_message_id IS NOT NULL "
         "AND target_message_id > 0 AND chat_id > 0 "
         "AND delete_before IS NOT NULL "
         "AND card_id IS NULL AND work_card_id IS NULL AND progress_id IS NULL "
@@ -639,6 +643,13 @@ outbox.append_constraint(
         "AND text = '' AND NOT menu)",
         name="outbox_delete_input",
     )
+)
+sa.Index(
+    "outbox_bot_receipts",
+    outbox.c.bot_id,
+    outbox.c.chat_id,
+    outbox.c.delivery_epoch,
+    postgresql_where=sa.text("target_message_id IS NULL AND message_id IS NOT NULL"),
 )
 sa.Index("outbox_workout", outbox.c.workout_id, outbox.c.status)
 work_timer.append_column(sa.Column("bot_id", sa.BigInteger))

@@ -140,7 +140,7 @@ async def test_acceptance_01_04_buttons_save_restart(database):
     client = Client(database)
     await client.new_program()
     await client.new_exercise(description="Отжимания от пола на ладонях на ширине плеч")
-    empty_screen, _ = await client.current()
+    empty_screen, first_panel = await client.current()
     repeat = [
         button
         for row in empty_screen.keyboard["inline_keyboard"]
@@ -171,7 +171,11 @@ async def test_acceptance_01_04_buttons_save_restart(database):
     message, identifier = await client.current()
     assert "1. 15\n2. 15\n3. 12\n4. 10\n5. 5" in message.text
     assert "Отжимания от пола" in message.text
-    assert len({out.message_id for out in client.transport.sent if out.message_id}) == 1
+    assert {out.message_id for out in client.transport.sent if out.message_id} == {
+        first_panel,
+        identifier,
+    }
+    assert identifier != first_panel
     assert client.transport.answers
     from gymbot.storage.schema import event
 
@@ -768,7 +772,7 @@ async def test_real_aiogram_http_catalog_path(database):
         await client.click("Первая программа · 1 упр.")
         await client.click("1. Отжимания")
         assert "1. 15\n2. 15\n3. 12\n4. 10\n5. 5" in (await client.current())[0].text
-        assert methods.count("sendMessage") == 1
+        assert methods.count("sendMessage") == 2
         assert methods.count("editMessageText") > 10
         assert api.answers.count(first["callback_query"]["id"]) == 2
         assert len(await rows(database, plan_set)) == 5

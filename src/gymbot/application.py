@@ -14,6 +14,7 @@ from gymbot.catalog.panels import present, resolve
 from gymbot.catalog.rendering import clear_notices
 from gymbot.catalog.repository import CatalogError
 from gymbot.clock import SystemClock
+from gymbot.delivery import chat_cleanup
 from gymbot.delivery.input_cleanup import enqueue as enqueue_input_cleanup
 from gymbot.delivery.progress import refresh as refresh_progress
 from gymbot.domain import InputError
@@ -433,7 +434,11 @@ class Application:
                             if first:
                                 catalogue.state["_introduction"] = True
                             panel = await present(
-                                connection, owner, screen, finalize=catalogue.finalize
+                                connection,
+                                owner,
+                                screen,
+                                finalize=catalogue.finalize,
+                                replace=reason == "start",
                             )
                             response = screen.text
                             show_menu = reason == "start"
@@ -641,6 +646,16 @@ class Application:
                     now=now,
                     work_id=identifier,
                     text=summary_text,
+                )
+            if reason == "start" and not callback:
+                await chat_cleanup.enqueue(
+                    connection,
+                    bot_id=self.bot_id,
+                    chat_id=message.chat.id,
+                    event_id=event_id,
+                    epoch=cursor["delivery_epoch"],
+                    now=now,
+                    historical=True,
                 )
             await enqueue_input_cleanup(
                 connection,
