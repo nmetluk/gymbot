@@ -12,10 +12,19 @@ from gymbot.catalog.journal import navigation_context
 from gymbot.catalog.panels import present, resolve
 from gymbot.catalog.repository import CatalogError
 from gymbot.clock import SystemClock
+from gymbot.delivery.progress import refresh as refresh_progress
 from gymbot.domain import InputError
 from gymbot.safety import Code, Outcome, emit, protected
 from gymbot.storage.events import write_event
-from gymbot.storage.schema import account, dialog, outbox, poll_cursor, processed_update
+from gymbot.storage.schema import (
+    account,
+    dialog,
+    outbox,
+    poll_cursor,
+    processed_update,
+    work_slot,
+    work_timer,
+)
 from gymbot.telegram.messages import INTRODUCTION, PRIVATE_ONLY
 from gymbot.telegram.text_pages import pages
 
@@ -349,6 +358,12 @@ class Application:
                     else:
                         reason = "stale"
 
+            if work_change:
+                await connection.execute(
+                    work_timer.update()
+                    .where(work_timer.c.workout_id == work_change[0])
+                    .values(bot_id=self.bot_id, delivery_epoch=cursor["delivery_epoch"])
+                )
             event_id = await write_event(
                 connection,
                 bot_id=self.bot_id,
@@ -375,6 +390,25 @@ class Application:
                 ),
                 reason=reason,
             )
+            if work_change:
+                for notice in catalogue.work.repo.timer_events:
+                    await write_event(
+                        connection,
+                        bot_id=self.bot_id,
+                        kind="timer." + notice["kind"],
+                        source="telegram",
+                        now=now,
+                        owner_id=owner_id,
+                        update_id=update.update_id,
+                        received_at=received_at,
+                        outcome="accepted",
+                        reason=notice["reason"],
+                        context={
+                            "workout_id": str(work_change[0]),
+                            "generation": notice["generation"],
+                            "source_set_id": notice["source_set_id"],
+                        },
+                    )
             if response is not None:
                 await connection.execute(
                     outbox.insert().values(
@@ -392,6 +426,16 @@ class Application:
                         delivery_epoch=cursor["delivery_epoch"],
                     )
                 )
+            if work_change:
+                await refresh_progress(
+                    connection,
+                    work_change[0],
+                    self.bot_id,
+                    message.chat.id,
+                    event_id,
+                    cursor["delivery_epoch"],
+                    now,
+                )
             for work_panel in work_panels:
                 await connection.execute(
                     outbox.insert().values(
@@ -400,6 +444,12 @@ class Application:
                         chat_id=message.chat.id,
                         semantic_key=f"card:{work_panel['id']}:{work_panel['generation']}:{work_panel['version']}",
                         work_card_id=work_panel["id"],
+                        kind="card",
+                        workout_id=await connection.scalar(
+                            sa.select(work_slot.c.workout_id).where(
+                                work_slot.c.id == work_panel["slot_id"]
+                            )
+                        ),
                         card_generation=work_panel["generation"],
                         version=work_panel["version"],
                         text=work_panel["text"],
@@ -417,6 +467,8 @@ class Application:
                         bot_id=self.bot_id,
                         chat_id=message.chat.id,
                         semantic_key=f"summary:{identifier}",
+                        kind="summary",
+                        workout_id=identifier,
                         text=pages(summary_text)[0] + "\nПолный результат: /result",
                         available_at=now,
                         delivery_epoch=cursor["delivery_epoch"],

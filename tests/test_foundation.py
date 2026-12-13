@@ -259,3 +259,28 @@ async def test_ambiguous_network_and_server_errors_stay_unknown(error_type):
     transport = TelegramTransport(SimpleNamespace(send_message=send_message))
     with pytest.raises(UnknownDelivery):
         await transport.send(Outgoing(101, "Меню"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keyboard_only", [False, True])
+async def test_known_not_modified_edit_is_success(keyboard_only):
+    from types import SimpleNamespace
+
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import EditMessageText
+
+    from gymbot.telegram.transport import Outgoing, TelegramTransport
+
+    async def unchanged(**kwargs):
+        raise TelegramBadRequest(
+            method=EditMessageText(chat_id=101, message_id=5, text="Текст"),
+            message="Bad Request: message is not modified",
+        )
+
+    bot = SimpleNamespace(
+        edit_message_text=unchanged, edit_message_reply_markup=unchanged
+    )
+    result = await TelegramTransport(bot).send(
+        Outgoing(101, "Текст", message_id=5, keyboard_only=keyboard_only)
+    )
+    assert result == 5

@@ -52,6 +52,7 @@ class Outgoing:
     keyboard: dict | None = None
     message_id: int | None = None
     entities: list[dict] | None = None
+    keyboard_only: bool = False
 
 
 class Transport(Protocol):
@@ -139,7 +140,14 @@ class TelegramTransport:
                 if message.keyboard
                 else (menu_keyboard() if message.menu else None)
             )
-            if message.message_id is not None:
+            if message.message_id is not None and message.keyboard_only:
+                result = await self.bot.edit_message_reply_markup(
+                    chat_id=message.chat_id,
+                    message_id=message.message_id,
+                    reply_markup=markup,
+                    request_timeout=10,
+                )
+            elif message.message_id is not None:
                 result = await self.bot.edit_message_text(
                     chat_id=message.chat_id,
                     message_id=message.message_id,
@@ -167,8 +175,14 @@ class TelegramTransport:
             )
         except TelegramRetryAfter as error:
             raise TemporaryRefusal(error.retry_after) from None
+        except TelegramBadRequest as error:
+            if (
+                message.message_id is not None
+                and "message is not modified" in error.message.lower()
+            ):
+                return message.message_id
+            raise PermanentRefusal() from None
         except (
-            TelegramBadRequest,
             TelegramForbiddenError,
             TelegramNotFound,
             TelegramConflictError,

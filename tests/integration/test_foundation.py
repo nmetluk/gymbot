@@ -129,6 +129,7 @@ async def test_two_users_and_group_are_isolated(database):
     worker = Worker(database, 999, transport, clock)
     for _ in range(3):
         assert await worker.run_once()
+        clock.advance(1)  # T: общий бюджет бота действует и между разными чатами.
     assert len(await rows(database, account)) == 2
     assert {(item.chat_id, item.text) for item in transport.sent} == {
         (101, INTRODUCTION + MENU),

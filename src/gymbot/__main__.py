@@ -75,9 +75,10 @@ async def execute(command):
             await Poller(application, transport).run()
         elif command == "worker":
             worker = Worker(engine, settings.bot_id, transport)
+            await worker.start()
             while True:
-                await worker.run_once()
-                await asyncio.sleep(0.2)
+                if not await worker.run_once():
+                    await asyncio.sleep(0.05)
     finally:
         if bot is not None:
             await bot.session.close()
