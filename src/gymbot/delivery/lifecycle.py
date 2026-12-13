@@ -3,6 +3,8 @@
 Общая блокировка разрешает несколько sender одной эпохи. Первый получает
 исключительную до восстановления, затем понижает её до общей. При смерти
 процесса PostgreSQL освобождает соединение и следующий старт видит простой.
+Отдельная блокировка входа не даёт ожидающему принять смерть первого
+до окончания восстановления за готовность сервиса.
 """
 
 import hashlib
@@ -20,6 +22,7 @@ class SenderLifecycle:
         self.connection = None
         self.epoch = None
         self.key = None
+        self.gate_key = None
         self.backend_pid = None
         self.cold = False
         self.fenced = False
@@ -39,6 +42,8 @@ class SenderLifecycle:
             f"gymbot:sender:{schema}:{self.bot_id}:{self.epoch}".encode()
         ).digest()
         self.key = -1 - (int.from_bytes(digest[:8], "big") & (2**63 - 1))
+        gate_digest = hashlib.sha256(digest + b":startup-gate").digest()
+        self.gate_key = -1 - (int.from_bytes(gate_digest[:8], "big") & (2**63 - 1))
         # Отдельная libpq-сессия не занимает checkout пула бизнес-транзакций.
         url = self.engine.url.set(drivername="postgresql").render_as_string(
             hide_password=False
@@ -46,6 +51,9 @@ class SenderLifecycle:
         self.connection = await psycopg.AsyncConnection.connect(
             url, autocommit=True, connect_timeout=5
         )
+        # Gate удерживается до ready: ожидающий не принимает освобождение
+        # exclusive после смерти первого за доказательство готовности сервиса.
+        await self.connection.execute("SELECT pg_advisory_lock(%s)", (self.gate_key,))
         cursor = await self.connection.execute(
             "SELECT pg_backend_pid(),pg_try_advisory_lock(%s)", (self.key,)
         )
@@ -62,6 +70,7 @@ class SenderLifecycle:
                 "SELECT pg_advisory_lock_shared(%s)", (self.key,)
             )
             await self.connection.execute("SELECT pg_advisory_unlock(%s)", (self.key,))
+        await self.connection.execute("SELECT pg_advisory_unlock(%s)", (self.gate_key,))
 
     async def active(self):
         if self.fenced:

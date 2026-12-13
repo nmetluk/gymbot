@@ -1309,3 +1309,115 @@ async def test_cancelled_inflight_timer_still_imposes_429_pause(database):
     c.clock.advance()
     assert not await c.worker.run_once()
     assert len(c.transport.sent) == count
+
+
+async def test_waiting_sender_repeats_recovery_if_first_start_is_cancelled(
+    database, monkeypatch
+):
+    import sqlalchemy as sa
+
+    from gymbot.delivery import recovery
+
+    c = DeliveryClient(database)
+    await c.build((("15", "12"),))
+    async with database.begin() as conn:
+        await conn.execute(account.update().values(rest_seconds=60))
+    await c.launch()
+    await c.press(1, "→ 1.")
+    c.clock.value = (await rows(database, work_timer))[0]["due_at"] + timedelta(
+        seconds=10
+    )
+    await c.worker.close()
+    first, second = [Worker(database, 999, c.transport, c.clock) for _ in range(2)]
+    entered = asyncio.Event()
+    original = recovery.fence
+
+    async def hold(*args):
+        if not entered.is_set():
+            entered.set()
+            await asyncio.Event().wait()
+        return await original(*args)
+
+    monkeypatch.setattr(recovery, "fence", hold)
+    first_task = asyncio.create_task(first.start())
+    second_task = None
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        second_task = asyncio.create_task(second.start())
+        for _ in range(200):
+            async with database.connect() as conn:
+                waiting = await conn.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM pg_locks WHERE locktype='advisory' "
+                        "AND NOT granted AND objid=(:key & 4294967295)"
+                    ),
+                    {"key": first.lifecycle.gate_key},
+                )
+            if waiting:
+                break
+            await asyncio.sleep(0.01)
+        assert waiting, "Второй sender должен ждать завершения первого восстановления"
+        first_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first_task
+        await first.close()
+        await asyncio.wait_for(second_task, 3)
+        assert second.lifecycle.cold
+        await second.run_once()
+        assert (await rows(database, work_timer))[0]["status"] == "skipped_downtime"
+        assert not any(m.text == "Время отдыха истекло" for m in c.transport.sent)
+    finally:
+        for task in (first_task, second_task):
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        await first.close()
+        await second.close()
+
+
+async def test_old_maintenance_snapshot_preserves_new_epoch_command(
+    database, monkeypatch
+):
+    from sqlalchemy.ext.asyncio import AsyncConnection
+
+    from gymbot.__main__ import synthetic_update
+    from gymbot.application import Application
+    from gymbot.storage.schema import poll_cursor
+
+    c = DeliveryClient(database)
+    app = Application(database, 999, c.clock)
+    await app.process_update(synthetic_update(100, 101))
+    assert await c.worker.run_once()
+    epoch_read, release = asyncio.Event(), asyncio.Event()
+    original = AsyncConnection.scalar
+
+    async def hold(connection, statement, *args, **kwargs):
+        result = await original(connection, statement, *args, **kwargs)
+        if (
+            asyncio.current_task() is old_task
+            and "poll_cursor.delivery_epoch" in str(statement)
+            and not epoch_read.is_set()
+        ):
+            epoch_read.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(AsyncConnection, "scalar", hold)
+    old_task = asyncio.create_task(c.worker._maintain())
+    fresh = Worker(database, 999, c.transport, c.clock)
+    try:
+        await asyncio.wait_for(epoch_read.wait(), 2)
+        async with database.begin() as conn:
+            await conn.execute(poll_cursor.update().values(delivery_epoch=2))
+        await app.process_update(synthetic_update(101, 102))
+        release.set()
+        await old_task
+        c.clock.advance()
+        assert await fresh.run_once()
+        job = next(j for j in await rows(database, outbox) if j["chat_id"] == 102)
+        assert job["status"] == "sent"
+    finally:
+        release.set()
+        await asyncio.gather(old_task, return_exceptions=True)
+        await c.worker.close()
+        await fresh.close()

@@ -77,7 +77,7 @@ async def fence(c, bot_id, now):
             await c.execute(
                 sa.select(outbox).where(
                     outbox.c.bot_id == bot_id,
-                    outbox.c.delivery_epoch != epoch,
+                    outbox.c.delivery_epoch < epoch,
                     outbox.c.status.in_(["queued", "retry", "sending"]),
                 )
             )
@@ -90,13 +90,17 @@ async def fence(c, bot_id, now):
         job = await one(
             c, sa.select(outbox).where(outbox.c.id == candidate["id"]).with_for_update()
         )
-        if job["status"] in ("queued", "retry", "sending"):
+        if job["delivery_epoch"] < epoch and job["status"] in (
+            "queued",
+            "retry",
+            "sending",
+        ):
             await settle(c, job, "suppressed_restore", now, "delivery_epoch")
     await c.execute(
         work_timer.update()
         .where(
             work_timer.c.bot_id == bot_id,
-            work_timer.c.delivery_epoch != epoch,
+            work_timer.c.delivery_epoch < epoch,
             work_timer.c.status.in_(["pending", "queued"]),
         )
         .values(status="suppressed_restore")
