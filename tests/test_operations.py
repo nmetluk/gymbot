@@ -1,6 +1,7 @@
 """Неизменяемые внешние доказательства и криптографическая целостность X."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -66,7 +67,9 @@ def test_encrypted_copy_requires_authentication_before_restore(tmp_path):
 
 @pytest.mark.parametrize("command", ["pg_dump", "pg_restore"])
 @pytest.mark.parametrize("query_password", [False, True])
-def test_postgres_cli_password_never_reaches_argv(monkeypatch, command, query_password):
+def test_postgres_cli_password_never_reaches_argv(
+    tmp_path, monkeypatch, command, query_password
+):
     import importlib
     from types import SimpleNamespace
 
@@ -81,16 +84,59 @@ def test_postgres_cli_password_never_reaches_argv(monkeypatch, command, query_pa
     if query_password:
         secret = "query:@/%секрет"
         url = url.update_query_dict({"password": secret})
+    from configparser import ConfigParser
+
     calls = []
     monkeypatch.setattr(module, "executable", lambda name: name)
-    monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: calls.append((a, k)))
-    module.pg_call(SimpleNamespace(url=url), command, ["--no-owner"])
-    arguments, options = calls[0]
-    dsn = make_url(arguments[0][-1])
-    assert dsn.password is None and "password" not in dsn.query
-    assert options["env"]["PGPASSWORD"] == secret
+
+    def called(*args, **kwargs):
+        config = ConfigParser(interpolation=None)
+        config.read(kwargs["env"]["PGSERVICEFILE"], encoding="utf-8")
+        calls.append((args, kwargs, dict(config["gymbot"])))
+
+    monkeypatch.setattr(module.subprocess, "run", called)
+    module.pg_call(
+        SimpleNamespace(url=url), command, ["--no-owner"], credential_directory=tmp_path
+    )
+    arguments, options, parameters = calls[0]
+    assert arguments[0][-1] == "service=gymbot"
+    assert parameters["password"] == secret
+    assert "PGPASSWORD" not in options["env"]
     assert secret not in " ".join(arguments[0])
-    assert dsn.username == "user" and dsn.database == "synthetic"
+    assert parameters["user"] == "user" and parameters["dbname"] == "synthetic"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("command", ["pg_dump", "pg_restore"])
+@pytest.mark.parametrize("parameter", ["sslpassword", "sslkey", "options"])
+def test_all_libpq_query_values_stay_out_of_argv(
+    tmp_path, monkeypatch, command, parameter
+):
+    import importlib
+    from types import SimpleNamespace
+
+    from sqlalchemy.engine import URL
+
+    module = importlib.import_module("gymbot.operations.backup")
+    marker = "synthetic_private_marker:@/%"
+    url = URL.create(
+        "postgresql+psycopg",
+        host="localhost",
+        database="synthetic",
+        query={parameter: marker},
+    )
+    calls = []
+    monkeypatch.setattr(module, "executable", lambda name: name)
+
+    def called(arguments, **kwargs):
+        private = Path(kwargs["env"]["PGSERVICEFILE"])
+        assert marker not in " ".join(arguments)
+        assert parameter + "=" + marker in private.read_text(encoding="utf-8")
+        calls.append(True)
+
+    monkeypatch.setattr(module.subprocess, "run", called)
+    module.pg_call(SimpleNamespace(url=url), command, [], credential_directory=tmp_path)
+    assert calls == [True] and not list(tmp_path.iterdir())
 
 
 def test_killed_backup_scratch_is_private_and_cleaned_on_next_start(
@@ -118,7 +164,7 @@ def test_killed_backup_scratch_is_private_and_cleaned_on_next_start(
     )
     try:
         assert process.stdout.readline().strip() == b"ready"
-        remnants = list(root.glob("job-*/snapshot.dump"))
+        remnants = list(root.glob("gymbot-v1/job-*/snapshot.dump"))
         assert len(remnants) == 1
         if os.name == "posix":
             assert root.stat().st_mode & 0o077 == 0
@@ -131,10 +177,67 @@ def test_killed_backup_scratch_is_private_and_cleaned_on_next_start(
         assert remnants[0].exists()  # SIGKILL не исполняет finally.
         with scratch() as clean:
             assert not remnants[0].exists()
-            assert not list(clean.iterdir())
-        assert not list(root.glob("job-*"))
+            assert [p.name for p in clean.iterdir()] == [".gymbot-job"]
+        assert not list(root.glob("gymbot-v1/job-*"))
     finally:
         if process.poll() is None:
             process.kill()
             process.wait(timeout=10)
         process.stdout.close()
+
+
+def test_scratch_preserves_foreign_objects_and_symlink_targets(tmp_path, monkeypatch):
+    from gymbot.operations.scratch import JOB_MARK, marker, scratch
+
+    base = tmp_path / "private"
+    base.mkdir(mode=0o700)
+    monkeypatch.setenv("GYMBOT_BACKUP_SCRATCH", str(base))
+    foreign = base / "job-personal"
+    foreign.mkdir()
+    (foreign / "keep").write_bytes(b"foreign")
+    (base / "keep-file").write_bytes(b"foreign")
+    with scratch() as job:
+        namespace = job.parent
+    stranger = namespace / "job-unmarked"
+    stranger.mkdir()
+    (stranger / "keep").write_bytes(b"foreign")
+    own = namespace / "job-interrupted"
+    own.mkdir()
+    marker(own / ".gymbot-job", JOB_MARK)
+    (own / "snapshot.dump").write_bytes(b"synthetic-private-data")
+    target = tmp_path / "outside"
+    target.mkdir()
+    (target / "keep").write_bytes(b"foreign")
+    linked = namespace / "job-link"
+    try:
+        linked.symlink_to(target, target_is_directory=True)
+        (own / "link").symlink_to(target, target_is_directory=True)
+        symlinks_available = True
+    except OSError:
+        symlinks_available = False  # Windows без права создания symlink.
+    with scratch():
+        assert not own.exists()
+        assert (foreign / "keep").read_bytes() == b"foreign"
+        assert (base / "keep-file").read_bytes() == b"foreign"
+        assert (stranger / "keep").read_bytes() == b"foreign"
+        assert (target / "keep").read_bytes() == b"foreign"
+        if symlinks_available:
+            assert linked.is_symlink()
+
+
+def test_scratch_refuses_existing_unmarked_namespace(tmp_path, monkeypatch):
+    from gymbot.operations.scratch import scratch
+
+    base = tmp_path / "private"
+    namespace = base / "gymbot-v1"
+    namespace.mkdir(mode=0o700, parents=True)
+    # mkdir parents использует umask; отдельно закрываем базовый каталог.
+    base.chmod(0o700)
+    personal = namespace / "job-personal"
+    personal.mkdir()
+    (personal / "keep").write_bytes(b"foreign")
+    monkeypatch.setenv("GYMBOT_BACKUP_SCRATCH", str(base))
+    with pytest.raises(ValueError):
+        with scratch():
+            pass
+    assert (personal / "keep").read_bytes() == b"foreign"

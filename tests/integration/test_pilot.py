@@ -746,7 +746,9 @@ async def test_real_pg_cli_encoded_password_backup_and_restore(database, tmp_pat
                 )
             )
         reader = make_engine(
-            database.url.set(username=role, password=password),
+            database.url.set(username=role, password=password).update_query_dict(
+                {"sslpassword": "synthetic_tls_marker:@/%", "sslmode": "disable"}
+            ),
             options=f"-csearch_path={schema}",
         )
         archive = tmp_path / "encoded.enc"
@@ -758,7 +760,9 @@ async def test_real_pg_cli_encoded_password_backup_and_restore(database, tmp_pat
                     sa.text(f'GRANT CREATE ON DATABASE "{name}" TO "{role}"')
                 )
             operator = make_engine(
-                target.url.set(username=role, password=password),
+                target.url.set(username=role, password=password).update_query_dict(
+                    {"sslpassword": "synthetic_tls_marker:@/%", "sslmode": "disable"}
+                ),
                 options=f"-csearch_path={schema}",
             )
             try:

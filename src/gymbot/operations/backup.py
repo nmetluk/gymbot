@@ -15,7 +15,6 @@ from pathlib import Path
 import sqlalchemy as sa
 from alembic import command
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from sqlalchemy.engine import URL
 
 from gymbot.operations import gate
 from gymbot.operations.erasure import replay_rows
@@ -45,36 +44,62 @@ def executable(name):
     return path
 
 
-def pg_call(engine, name, arguments):
+def pg_call(engine, name, arguments, *, credential_directory):
     environment = dict(os.environ)
     original = engine.url
-    # URL.set(password=None) сохраняет прежний пароль. Создаём новый URL без него.
+    # URL.set(password=None) сохраняет прежний пароль; URL в argv не используем.
     query = dict(original.query)
     password = query.pop("password", original.password)
     passfile = query.pop("passfile", None)
     if password is not None:
         if not isinstance(password, str):
             raise ValueError("single_password_required")
-        environment["PGPASSWORD"] = password
+        environment.pop("PGPASSWORD", None)
     if passfile is not None:
         if not isinstance(passfile, str):
             raise ValueError("single_passfile_required")
         environment["PGPASSFILE"] = passfile
-    url = URL.create(
-        "postgresql",
-        username=original.username,
+    # В query есть и другие секреты libpq (sslpassword, PIN в sslkey URI).
+    # Ни один параметр соединения не передаётся в argv, включая будущие ключи.
+    parameters = dict(
         host=original.host,
         port=original.port,
-        database=original.database,
-        query=query,
-    ).render_as_string(hide_password=False)
-    subprocess.run(
-        [executable(name), *arguments, "--dbname", url],
-        env=environment,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=True,
+        user=original.username,
+        dbname=original.database,
+        password=password,
     )
+    parameters.update(query)
+    lines = ["[gymbot]"]
+    for key, value in parameters.items():
+        if value is None:
+            continue
+        if key == "service" or not re.fullmatch(r"[a-z_]+", key):
+            raise ValueError("unsupported_service_parameter")
+        if isinstance(value, tuple):
+            if key not in {"host", "port"}:
+                raise ValueError("unsupported_repeated_parameter")
+            value = ",".join(value)
+        value = str(value)
+        # Формат service-файла не поддерживает многострочные значения.
+        if value != value.strip() or any(c in value for c in "\r\n\0"):
+            raise ValueError("unsupported_service_value")
+        lines.append(key + "=" + value)
+    descriptor, path = tempfile.mkstemp(prefix="libpq-", dir=credential_directory)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as output:
+            output.write("\n".join(lines) + "\n")
+            output.flush()
+            os.fsync(output.fileno())
+        environment["PGSERVICEFILE"] = path
+        subprocess.run(
+            [executable(name), *arguments, "--dbname", "service=gymbot"],
+            env=environment,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+    finally:
+        Path(path).unlink(missing_ok=True)
 
 
 def encrypt(source, destination, key, info):
@@ -169,6 +194,7 @@ async def backup(engine, destination, key, now=None):
                 "--file",
                 str(raw),
             ],
+            credential_directory=private,
         )
         encrypted = Path(temporary) / "snapshot.enc"
         await asyncio.to_thread(encrypt, raw, encrypted, key, info)
@@ -240,6 +266,7 @@ async def restore(engine, source, key, ledger, now=None):
                         "--no-acl",
                         str(raw),
                     ],
+                    credential_directory=temporary,
                 )
                 await gate.update(c, schema, stage="imported")
         async with engine.begin() as c:
