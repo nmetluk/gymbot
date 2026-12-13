@@ -22,6 +22,7 @@ from gymbot.storage.schema import (
 )
 from gymbot.telegram.poller import Poller
 from gymbot.telegram.transport import MemoryTransport
+from tests.integration.buttons import select_button
 
 pytestmark = pytest.mark.asyncio
 
@@ -89,19 +90,7 @@ class Client:
 
     async def button(self, label, user=101):
         message, identifier = await self.current(user)
-        buttons = [
-            button for row in message.keyboard["inline_keyboard"] for button in row
-        ]
-        exact = [button for button in buttons if button["text"] == label]
-        matches = exact or [
-            button for button in buttons if button["text"].startswith(label)
-        ]
-        assert len(matches) == 1, (
-            label,
-            [button["text"] for button in buttons],
-            message.text,
-        )
-        return matches[0]["callback_data"], identifier
+        return select_button(message, label)["callback_data"], identifier
 
     def callback(self, token, message_id, user=101, update_id=None):
         identifier = update_id or next(self.updates)
@@ -156,7 +145,7 @@ async def test_acceptance_01_04_buttons_save_restart(database):
         button
         for row in empty_screen.keyboard["inline_keyboard"]
         for button in row
-        if button["text"] == "Повторить"
+        if button["text"] == "🔁 Повторить"
     ][0]
     assert repeat["disabled"] == {} and "callback_data" not in repeat
     await client.add_save()

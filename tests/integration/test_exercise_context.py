@@ -45,7 +45,7 @@ async def test_context_from_program_to_rest_draft_operations_and_resume(client):
     await heading(c, "Вечер", "Жим", 2)
     await c.click("Отдых упражнения №2")
     await heading(c, "Вечер", "Жим", 2)
-    assert "По умолчанию" in labels(await screen(c))
+    assert "⏱️ По умолчанию" in labels(await screen(c))
     await c.click("Другое число секунд")
     await heading(c, "Вечер", "Жим", 2)
     await c.send("77")
@@ -79,13 +79,13 @@ async def test_context_from_program_to_rest_draft_operations_and_resume(client):
     await c.click("Продолжить черновик")
     await heading(c, "Суббота", "Жим", 1)
     await c.click("Сохранить")
-    assert "Отдых упражнения №1" in labels(await screen(c))
+    assert "⏱️ Отдых упражнения №1" in labels(await screen(c))
     await c.click("На главную")
     await c.click("Настройки")
     await c.click("Общий отдых")
     assert "Общий отдых" in (await screen(c)).text
     assert "Упражнение №" not in (await screen(c)).text
-    assert "По умолчанию" not in labels(await screen(c))
+    assert "⏱️ По умолчанию" not in labels(await screen(c))
     await c.click("Другое число секунд")
     assert "Общий отдых" in (await screen(c)).text
 
@@ -121,7 +121,7 @@ async def test_picker_remembers_selection_while_another_draft_is_resolved(
         await c.click("Отменить правки")
         await c.click("Да, подтвердить")
     await heading(c, "Целевая", "Жим")
-    assert "Своё значение" in labels(await screen(c))
+    assert "✏️ Своё значение" in labels(await screen(c))
     assert len(await rows(c.engine, plan_slot)) == 1
     assert sorted(s["raw"] for s in await rows(c.engine, plan_set)) == (
         ["10", "42"] if finish == "resume_save" else ["10"]
@@ -172,9 +172,9 @@ async def test_previous_rest_label_keeps_action_binding(client, monkeypatch):
     await c.update(c.callback(*old))
     assert "Упражнение №2: B" in (await screen(c)).text
     await c.click("60 с")
-    assert "Отдых упражнения №2" in labels(await screen(c))
+    assert "⏱️ Отдых упражнения №2" in labels(await screen(c))
     await c.update(c.callback(*old))
-    assert "Отдых упражнения №2" in labels(await screen(c))
+    assert "⏱️ Отдых упражнения №2" in labels(await screen(c))
 
 
 async def test_long_context_fits_pages_and_preserves_input(client):

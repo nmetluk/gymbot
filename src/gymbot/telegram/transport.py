@@ -26,6 +26,7 @@ from aiogram.types import (
 )
 
 from gymbot.safety import SafeError
+from gymbot.telegram.button_labels import MENU_ICONS
 
 
 class TemporaryRefusal(Exception):
@@ -65,16 +66,13 @@ class Transport(Protocol):
 def menu_keyboard():
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="Начать тренировку")],
-            [
-                KeyboardButton(text="Мои программы"),
-                KeyboardButton(text="Мои упражнения"),
-            ],
-            [
-                KeyboardButton(text="История тренировок"),
-                KeyboardButton(text="Моя статистика"),
-            ],
-            [KeyboardButton(text="Настройки")],
+            [KeyboardButton(text=f"{MENU_ICONS[label]} {label}") for label in row]
+            for row in (
+                ("Начать тренировку",),
+                ("Мои программы", "Мои упражнения"),
+                ("История тренировок", "Моя статистика"),
+                ("Настройки",),
+            )
         ],
         resize_keyboard=True,
     )

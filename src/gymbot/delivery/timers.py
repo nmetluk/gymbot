@@ -19,6 +19,7 @@ from gymbot.storage.schema import (
     work_timer,
     workout,
 )
+from gymbot.telegram.button_labels import button_label
 
 
 async def resolve(connection, callback, owner_id):
@@ -186,7 +187,12 @@ async def scan(c, bot_id, now, *, restart=False, expected_epoch=None):
                 text="Время отдыха истекло",
                 keyboard={
                     "inline_keyboard": [
-                        [{"text": "К тренировке", "callback_data": token}]
+                        [
+                            {
+                                "text": button_label("К тренировке", "w_hub"),
+                                "callback_data": token,
+                            }
+                        ]
                     ]
                 },
                 available_at=now,

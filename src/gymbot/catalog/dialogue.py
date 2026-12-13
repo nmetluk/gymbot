@@ -10,6 +10,7 @@ from gymbot.clock import SystemClock
 from gymbot.domain import Field, validate_field
 from gymbot.reports.dialogue import Reports
 from gymbot.storage.schema import account, exercise, plan_slot, program
+from gymbot.telegram.button_labels import menu_action
 from gymbot.telegram.catalog_ui import Button, Views, home_link, is_home_link
 from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.workouts.dialogue import WorkoutDialogue
@@ -73,12 +74,16 @@ class Catalogue:
                 ]
             )
         if self.state.get("view", "main") != "main":
-            for row in screen.rows:
-                for button in row:
-                    if button.text == "На главную" and not is_home_link(button):
-                        button.text = "Открыть: На главную"
             if not any(is_home_link(b) for row in screen.rows for b in row):
                 screen.rows.append([home_link()])
+            entities = [b for row in screen.rows for b in row if b.entity]
+            if entities:
+                controls = {
+                    b.display_text for row in screen.rows for b in row if not b.entity
+                }
+                for entity in entities:
+                    if entity.text == "На главную" or entity.text in controls:
+                        entity.text = f"Открыть: {entity.text}"
         return screen
 
     def finalize(self, screen):
@@ -106,6 +111,7 @@ class Catalogue:
             if text == "/start":
                 self.state = {"view": "main"}
                 return "start"
+            menu = menu_action(text)
             roots = {
                 "Мои программы": "programs",
                 "Мои упражнения": "exercises",
@@ -115,10 +121,10 @@ class Catalogue:
                 action = "train"
             elif self.state.get("view") == "input":
                 return await self.input(text)
-            elif text in roots:
-                self.state = {"view": roots[text]}
+            elif menu in roots:
+                self.state = {"view": roots[menu]}
                 return "catalog.open"
-            elif text == "Начать тренировку":
+            elif menu == "Начать тренировку":
                 action = "train"
             elif self.state.get("view") in ("programs", "exercises"):
                 self.state.update(query=text.strip(), page=0)

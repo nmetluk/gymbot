@@ -427,7 +427,7 @@ async def test_history_full_text_pages_and_statistics_exercise_buttons(database)
         assert len(message.text.encode("utf-16-le")) // 2 <= 4096
         content.append(message.text)
         labels = [b["text"] for row in message.keyboard["inline_keyboard"] for b in row]
-        if "Далее" not in labels:
+        if "➡️ Далее" not in labels:
             break
         await c.click("Далее")
     else:
@@ -777,7 +777,7 @@ async def test_fitting_description_line_kept_whole_in_report(database):
         assert units(message.text) <= 4096
         content.append(message.text)
         if not any(
-            b["text"] == "Далее"
+            b["text"] == "➡️ Далее"
             for row in message.keyboard["inline_keyboard"]
             for b in row
         ):

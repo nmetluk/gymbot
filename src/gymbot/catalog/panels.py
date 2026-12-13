@@ -182,7 +182,7 @@ async def present(connection, owner, screen, *, finalize=None):
         buttons = []
         for button in row:
             if button.disabled:
-                buttons.append({"text": caption(button.text), "disabled": {}})
+                buttons.append({"text": caption(button.display_text), "disabled": {}})
                 continue
             editor_id = screen.editor["id"] if screen.editor else None
             identity = (
@@ -209,7 +209,9 @@ async def present(connection, owner, screen, *, finalize=None):
                         relaxed=button.relaxed,
                     )
                 )
-            buttons.append({"text": caption(button.text), "callback_data": token})
+            buttons.append(
+                {"text": caption(button.display_text), "callback_data": token}
+            )
         keyboard["inline_keyboard"].append(buttons)
     if pending:
         await connection.execute(action_key.insert(), pending)

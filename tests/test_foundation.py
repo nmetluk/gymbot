@@ -197,7 +197,7 @@ async def test_real_transport_sends_menu_and_limits_polling():
         SimpleNamespace(send_message=send_message, get_updates=get_updates)
     )
     assert await transport.send(Outgoing(101, "Главное меню", True)) == 42
-    assert calls[0]["reply_markup"].keyboard[0][0].text == "Начать тренировку"
+    assert calls[0]["reply_markup"].keyboard[0][0].text == "🏋️ Начать тренировку"
     assert calls[0]["request_timeout"] == 10
     await transport.get_updates(123)
     assert calls[1] == {
