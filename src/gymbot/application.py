@@ -11,7 +11,18 @@ from gymbot.clock import SystemClock
 from gymbot.safety import Code, Outcome, emit, protected
 from gymbot.storage.events import write_event
 from gymbot.storage.schema import account, dialog, outbox, poll_cursor, processed_update
-from gymbot.telegram.messages import EMPTY_PLAN, MENU, NOT_READY, PRIVACY, PRIVATE_ONLY
+from gymbot.telegram.messages import (
+    EMPTY_PLAN,
+    INTRODUCTION,
+    MENU,
+    NOT_READY,
+    PRIVATE_ONLY,
+)
+
+# Telegram может переиспользовать ID спустя неделю по своему времени.
+# Получение могло запоздать до 24 ч; ещё сутки запаса покрывают long polling
+# (25 с) и обработку пакета. Не выводим возраст обновления из message.date.
+POLL_IDLE_RESET_AFTER = timedelta(days=5)
 
 
 class Application:
@@ -40,9 +51,11 @@ class Application:
     async def offset(self):
         async with self.engine.begin() as connection:
             cursor = await self._cursor(connection)
-            if cursor["last_received_at"] is not None and self.clock.now() - cursor[
-                "last_received_at"
-            ] > timedelta(days=7):
+            if (
+                cursor["last_received_at"] is not None
+                and self.clock.now() - cursor["last_received_at"]
+                > POLL_IDLE_RESET_AFTER
+            ):
                 # После долгого простоя Telegram может начать с меньшего update_id.
                 await connection.execute(
                     processed_update.delete().where(
@@ -134,13 +147,15 @@ class Application:
                     if command == "/start":
                         reason, response, show_menu = (
                             "start",
-                            (PRIVACY if first else "") + MENU,
+                            MENU,
                             True,
                         )
                     elif command == "/train" or text == "Начать тренировку":
                         reason, response = "empty_plan", EMPTY_PLAN
                     else:
                         reason, response = "not_available", NOT_READY
+                    if first:
+                        response = INTRODUCTION + response
                     await connection.execute(
                         insert(dialog)
                         .values(

@@ -42,3 +42,11 @@ jobs:
         with:
           version: "0.11.16"
       - run: uv run --locked python scripts/check.py --integration
+  postgres-windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.16"
+      - run: uv run --locked python scripts/windows_postgres.py

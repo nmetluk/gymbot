@@ -6,9 +6,17 @@ from typing import Protocol
 
 from aiogram import Bot
 from aiogram.exceptions import (
+    TelegramAPIError,
     TelegramBadRequest,
+    TelegramConflictError,
+    TelegramEntityTooLarge,
     TelegramForbiddenError,
+    TelegramMigrateToChat,
+    TelegramNetworkError,
+    TelegramNotFound,
     TelegramRetryAfter,
+    TelegramServerError,
+    TelegramUnauthorizedError,
 )
 from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
@@ -73,7 +81,17 @@ class MemoryTransport:
     async def get_updates(self, offset):
         self.poll_offsets.append(offset)
         updates, self.updates = self.updates, []
-        return updates
+        return [
+            update
+            for update in updates
+            if offset is None
+            or (
+                update.update_id
+                if hasattr(update, "update_id")
+                else update["update_id"]
+            )
+            >= offset
+        ]
 
     async def send(self, message):
         outcome = self.outcomes.popleft() if self.outcomes else None
@@ -106,7 +124,20 @@ class TelegramTransport:
             return result.message_id
         except TelegramRetryAfter as error:
             raise TemporaryRefusal(error.retry_after) from None
-        except (TelegramBadRequest, TelegramForbiddenError):
+        except (
+            TelegramBadRequest,
+            TelegramForbiddenError,
+            TelegramNotFound,
+            TelegramConflictError,
+            TelegramUnauthorizedError,
+            TelegramEntityTooLarge,
+            TelegramMigrateToChat,
+        ):
+            # Не переносим личную адресацию на migrate_to_chat_id из ответа API.
+            raise PermanentRefusal() from None
+        except (TelegramNetworkError, TelegramServerError):
+            raise UnknownDelivery() from None
+        except TelegramAPIError:
             raise PermanentRefusal() from None
         except Exception:
             # Сетевые ошибки, 5xx и неожиданные ответы могли случиться после отправки.

@@ -22,7 +22,7 @@ from gymbot.storage.schema import (
     poll_cursor,
     processed_update,
 )
-from gymbot.telegram.messages import EMPTY_PLAN, MENU, PRIVACY, PRIVATE_ONLY
+from gymbot.telegram.messages import EMPTY_PLAN, INTRODUCTION, MENU, PRIVATE_ONLY
 from gymbot.telegram.poller import Poller
 from gymbot.telegram.transport import (
     MemoryTransport,
@@ -81,7 +81,7 @@ async def test_start_new_start_and_draft_preservation(database):
     assert current["draft"] == {"synthetic_draft": ["12", "10"]}
     assert current["version"] == 2
     jobs = await rows(database, outbox)
-    assert jobs[0]["text"] == PRIVACY + MENU
+    assert jobs[0]["text"] == INTRODUCTION + MENU
     assert jobs[1]["text"] == MENU
     assert len(await rows(database, account)) == 1
     assert (await rows(database, poll_cursor))[0]["next_offset"] == 1003
@@ -131,8 +131,8 @@ async def test_two_users_and_group_are_isolated(database):
         assert await worker.run_once()
     assert len(await rows(database, account)) == 2
     assert {(item.chat_id, item.text) for item in transport.sent} == {
-        (101, PRIVACY + MENU),
-        (202, EMPTY_PLAN),
+        (101, INTRODUCTION + MENU),
+        (202, INTRODUCTION + EMPTY_PLAN),
         (-303, PRIVATE_ONLY),
     }
     assert "101" not in transport.sent[-1].text
@@ -213,7 +213,7 @@ async def test_chat_order_blocks_later_message_during_retry(database):
     assert not await worker.run_once()  # примерно одно сообщение в секунду на чат
     clock.advance(1)
     assert await worker.run_once()
-    assert [item.text for item in transport.sent] == [PRIVACY + MENU, MENU]
+    assert [item.text for item in transport.sent] == [INTRODUCTION + MENU, MENU]
 
 
 async def test_week_idle_reused_id_does_not_conflict_with_old_outbox(database):
@@ -262,7 +262,7 @@ async def test_poll_commits_only_successful_prefix_and_replays(database, monkeyp
     assert await app.offset() == 1002
     monkeypatch.setattr(app, "process_update", real_process)
     transport = MemoryTransport(updates)
-    assert await Poller(app, transport).run_once() == 2
+    assert await Poller(app, transport).run_once() == 1
     assert transport.poll_offsets == [1002]
     assert len(await rows(database, outbox)) == 2
     assert await app.offset() == 1003
@@ -434,3 +434,90 @@ async def test_demo_cannot_consume_working_outbox(database, monkeypatch, fail_de
             .all()
         )
     assert schemas_after == schemas_before
+
+
+@pytest.mark.parametrize("first_command", ["/start", "/train"])
+async def test_first_private_entry_explains_storage_and_first_program_once(
+    database, first_command
+):
+    app = Application(database, 999, Clock())
+    await app.process_update(synthetic_update(1001, 101, first_command))
+    await app.process_update(synthetic_update(1001, 101, first_command))
+    await app.process_update(synthetic_update(1002, 101, "/start"))
+    await app.process_update(synthetic_update(1003, 101, "/train"))
+    jobs = await rows(database, outbox)
+    assert len(jobs) == 3
+    assert "сохраняет ваши программы" in jobs[0]["text"]
+    assert "создайте первую программу" in jobs[0]["text"]
+    assert jobs[1]["text"] == MENU
+    assert jobs[2]["text"] == EMPTY_PLAN
+    assert "сохраняет ваши программы" not in jobs[1]["text"]
+    assert "создайте первую программу" not in jobs[1]["text"]
+
+
+async def test_chat_migration_refusal_cannot_retarget_private_delivery(database):
+    from types import SimpleNamespace
+
+    from aiogram.exceptions import TelegramMigrateToChat
+    from aiogram.methods import SendMessage
+
+    from gymbot.telegram.transport import TelegramTransport
+
+    clock = Clock()
+    await Application(database, 999, clock).process_update(synthetic_update())
+    attempted_chats = []
+
+    async def send_message(**kwargs):
+        attempted_chats.append(kwargs["chat_id"])
+        raise TelegramMigrateToChat(
+            method=SendMessage(chat_id=101, text="test"),
+            message="synthetic_private_error",
+            migrate_to_chat_id=-404,
+        )
+
+    transport = TelegramTransport(SimpleNamespace(send_message=send_message))
+    worker = Worker(database, 999, transport, clock)
+    assert await worker.run_once()
+    clock.advance(60)
+    assert not await worker.run_once()
+    assert attempted_chats == [101]
+    assert (await rows(database, outbox))[0]["chat_id"] == 101
+    assert (await rows(database, outbox))[0]["status"] == "failed"
+    assert (await rows(database, account))[0]["private_chat_id"] == 101
+
+
+@pytest.mark.parametrize("next_id", [1001, 9000])
+async def test_delayed_old_update_cannot_hide_smaller_or_reused_id(database, next_id):
+    clock = Clock()
+    app = Application(database, 999, clock)
+    old = synthetic_update(9000)
+    old["message"]["date"] = int((clock.now() - timedelta(hours=12)).timestamp())
+    await Poller(app, MemoryTransport([old])).run_once()
+    assert await app.offset() == 9001
+    # По Telegram прошло 7д1ч; по серверному received_at только 6д13ч.
+    clock.advance(6 * 86400 + 13 * 3600)
+    transport = MemoryTransport([synthetic_update(next_id)])
+    assert await Poller(app, transport).run_once() == 1
+    assert transport.poll_offsets == [None]  # транспорт реально отсекает ID < offset
+    assert len(await rows(database, outbox)) == 2
+    assert await app.offset() == next_id + 1
+
+
+async def test_idle_cursor_reset_boundary_has_a_day_of_safety_margin(database):
+    clock = Clock()
+    app = Application(database, 999, clock)
+    await app.process_update(synthetic_update(9000))
+    clock.advance(5 * 86400 - 1)
+    assert await app.offset() == 9001
+    clock.advance(2)
+    assert await app.offset() is None
+    assert await rows(database, processed_update) == []
+
+
+async def test_postgres_tests_share_cli_loop_factory(database):
+    import sys
+
+    loop = asyncio.get_running_loop()
+    if sys.platform == "win32":
+        assert isinstance(loop, asyncio.SelectorEventLoop)
+    await check_database(database)

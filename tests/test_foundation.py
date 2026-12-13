@@ -210,3 +210,52 @@ async def test_poll_transport_exception_is_sanitized():
     assert "synthetic_secret" not in str(caught.value)
     assert "1234" not in repr(caught.value)
     assert caught.value.__suppress_context__
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_type",
+    [
+        "TelegramUnauthorizedError",
+        "TelegramNotFound",
+        "TelegramEntityTooLarge",
+        "TelegramMigrateToChat",
+        "TelegramConflictError",
+        "TelegramAPIError",
+    ],
+)
+async def test_confirmed_telegram_refusals_are_not_unknown(error_type):
+    from aiogram import exceptions
+
+    kwargs = {
+        "method": SendMessage(chat_id=101, text="test"),
+        "message": "synthetic_private_error",
+    }
+    if error_type == "TelegramMigrateToChat":
+        kwargs["migrate_to_chat_id"] = -404
+    failure = getattr(exceptions, error_type)(**kwargs)
+
+    async def send_message(**kwargs):
+        raise failure
+
+    transport = TelegramTransport(SimpleNamespace(send_message=send_message))
+    with pytest.raises(PermanentRefusal) as caught:
+        await transport.send(Outgoing(101, "Меню"))
+    assert "synthetic_private_error" not in str(caught.value)
+    assert "-404" not in str(caught.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", ["TelegramNetworkError", "TelegramServerError"])
+async def test_ambiguous_network_and_server_errors_stay_unknown(error_type):
+    from aiogram import exceptions
+
+    async def send_message(**kwargs):
+        raise getattr(exceptions, error_type)(
+            method=SendMessage(chat_id=101, text="test"),
+            message="synthetic_private_error",
+        )
+
+    transport = TelegramTransport(SimpleNamespace(send_message=send_message))
+    with pytest.raises(UnknownDelivery):
+        await transport.send(Outgoing(101, "Меню"))

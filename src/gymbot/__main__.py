@@ -10,6 +10,7 @@ from sqlalchemy import text
 from gymbot.application import Application
 from gymbot.config import Settings
 from gymbot.delivery.worker import Worker
+from gymbot.runtime import create_event_loop
 from gymbot.safety import Code, Outcome, configure_logging, emit, protected
 from gymbot.storage.database import check_database, make_engine
 from gymbot.storage.migrate import upgrade
@@ -89,7 +90,7 @@ def main():
     args = parser.parse_args()
     configure_logging()
     try:
-        asyncio.run(execute(args.command))
+        asyncio.run(execute(args.command), loop_factory=create_event_loop)
     except KeyboardInterrupt:
         return 0
     except Exception:
