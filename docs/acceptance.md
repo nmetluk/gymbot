@@ -1,5 +1,10 @@
 # Матрица приёмки v1.1
 
+Фактическая автоматическая приёмка X: [42 строки JUnit](evidence/GYM-007/acceptance.json)
+на `dd5ebce3541358a49556e36c2f19312cfe9aca40`, все passed;
+[независимый аудит](audits/2026-12-13-pilot.md),
+[полные нагрузки и manifest](evidence/GYM-007/). Ручные 11 строк М остаются открытыми.
+
 В X все 42 строки связываются с конкретными тестами в
 `src/gymbot/verification/evidence.py`. Команда
 `python scripts/check.py --integration --evidence acceptance.json` читает

@@ -1,0 +1,635 @@
+{
+  "schema_version": 1,
+  "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+  "rows": [
+    {
+      "number": 1,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_catalog.py::test_acceptance_01_04_buttons_save_restart",
+          "cases": 1,
+          "passed": true
+        },
+        {
+          "test": "tests/integration/test_foundation.py::test_first_private_entry_explains_storage_and_first_program_once",
+          "cases": 2,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 2,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_catalog.py::test_acceptance_02_same_names_and_independent_positions",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 3,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_catalog.py::test_acceptance_03_field_limits_through_input_and_preserved_draft",
+          "cases": 3,
+          "passed": true
+        },
+        {
+          "test": "tests/test_input.py::test_field_boundaries",
+          "cases": 5,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 4,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_catalog.py::test_acceptance_01_04_buttons_save_restart",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 5,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_catalog.py::test_acceptance_05_preview_atomicity_and_custom",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 6,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_catalog.py::test_acceptance_06_all_editor_operations_and_cancel",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 7,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_sequential_defer_extra_queue_restart",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 8,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_future_set_forged_target_and_page_do_not_move_cursor",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 9,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_circuit_fixture_independent_cards_next_and_replay",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 10,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_10_circuit_report_intervals_and_snapshot",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 11,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_11_38_unknown_values_and_coverage",
+          "cases": 2,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 12,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_real_aiogram_http_workout_restore_and_finish",
+          "cases": 1,
+          "passed": true
+        },
+        {
+          "test": "tests/integration/test_workouts.py::test_circuit_fixture_independent_cards_next_and_replay",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 13,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_two_last_credits_concurrent_single_summary",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 14,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_interrupt_resume_repeat_snapshot_and_owner",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 15,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_interrupt_resume_repeat_snapshot_and_owner",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 16,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_interrupt_resume_repeat_snapshot_and_owner",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 17,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_delivery.py::test_commit_restart_resume_rebind_before_old_callback",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 18,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_two_owners_active_isolation_and_cross_owner_fk",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 19,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_delivery.py::test_100_programs_50_cards_25_sets_progress_and_first_card_live",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 20,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_delivery.py::test_429_pause_then_interrupt_cancels_unsent_tail",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 21,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_history_full_text_pages_and_statistics_exercise_buttons",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 22,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_10_circuit_report_intervals_and_snapshot",
+          "cases": 1,
+          "passed": true
+        },
+        {
+          "test": "tests/integration/test_pilot.py::test_acceptance_22_navigation_and_stale_key_do_not_change_intervals",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 23,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_previous_result_groups_shared_exercise_and_excludes_interrupted",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 24,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_catalog.py::test_acceptance_24_program_slot_and_separate_exercise_copies",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 25,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_repeat_same_mode_clean_state_and_single_active_constraint",
+          "cases": 1,
+          "passed": true
+        },
+        {
+          "test": "tests/integration/test_workouts.py::test_repeat_preview_distinguishes_single_property_change",
+          "cases": 4,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 26,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_fact_confirm_correction_undo_timer_and_skip",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 27,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_fact_confirm_correction_undo_timer_and_skip",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 28,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_fact_confirm_correction_undo_timer_and_skip",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 29,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_sequential_defer_extra_queue_restart",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "pending_access"
+    },
+    {
+      "number": 30,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_extra_exercise_existing_new_and_selective_transfer",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 31,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_workouts.py::test_selected_addition_exclusion_and_copy_keep_snapshot",
+          "cases": 2,
+          "passed": true
+        },
+        {
+          "test": "tests/integration/test_workouts.py::test_transfer_version_conflict_separate_copy",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 32,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_comments_create_edit_cancel_delete_and_isolation",
+          "cases": 2,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 33,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_delivery.py::test_inherit_custom_off_and_manual_stop_through_buttons",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 34,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_delivery.py::test_timer_replacement_exact_deadline_single_notification",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 35,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_delivery.py::test_restart_future_restored_overdue_skipped",
+          "cases": 2,
+          "passed": true
+        },
+        {
+          "test": "tests/integration/test_delivery.py::test_inherit_custom_off_and_manual_stop_through_buttons",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 36,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_36_skip_late_fact_changes_intervals_not_duration",
+          "cases": 1,
+          "passed": true
+        },
+        {
+          "test": "tests/integration/test_workouts.py::test_fact_confirm_correction_undo_timer_and_skip",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 37,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_37_41_december_late_correction_recomputes_records",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 38,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_11_38_unknown_values_and_coverage",
+          "cases": 2,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 39,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_39_calendar_start_zone_and_period_buttons",
+          "cases": 3,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 40,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_40_interrupted_and_empty_are_separate_from_completed",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 41,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/integration/test_reports.py::test_acceptance_37_41_december_late_correction_recomputes_records",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "PostgreSQL 17; синтетические владельцы; управляемые часы/транспорт; Telegram UI Update→commit→worker",
+      "manual": "not_required"
+    },
+    {
+      "number": 42,
+      "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+      "proofs": [
+        {
+          "test": "tests/test_reports_metrics.py::test_acceptance_42_equality_weight_and_new_weight_baseline",
+          "cases": 1,
+          "passed": true
+        }
+      ],
+      "result": "passed",
+      "conditions": "Чистый расчёт на эталоне; синтетические факты",
+      "manual": "not_required"
+    }
+  ],
+  "passed": true
+}

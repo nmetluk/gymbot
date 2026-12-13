@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "mode": "retry",
+  "users": 100,
+  "sets_per_user": 60,
+  "offered_unique": 6000,
+  "positions_per_workout": 2,
+  "actually_offered": 6660,
+  "received_requests": 6660,
+  "timing_complete": true,
+  "window_seconds": 600.0,
+  "drain_seconds": 14.628,
+  "ingress_commit_ms": {
+    "p50": 53.289,
+    "p95": 62.548,
+    "p99": 110.138
+  },
+  "commit_delivery_ms": {
+    "p50": 1908.799,
+    "p95": 4855.819,
+    "p99": 7483.578
+  },
+  "delivery_coverage": 6000,
+  "emission_lag_ms": {
+    "p50": 0.281,
+    "p95": 0.987,
+    "p99": 6.377
+  },
+  "offer_ingress_ms": {
+    "p50": 5.763,
+    "p95": 9.252,
+    "p99": 36.145
+  },
+  "max_emission_lag_ms": 261.694,
+  "ack_ms": {
+    "p50": 150.533,
+    "p95": 151.473,
+    "p99": 153.441
+  },
+  "ack_peak": 36,
+  "outcomes": {
+    "ok": 6000,
+    "duplicate": 600,
+    "stale": 60
+  },
+  "completed": 100,
+  "done_facts": 6000,
+  "all_facts": 6000,
+  "revisions": 6000,
+  "summaries": 100,
+  "sent_summaries": 100,
+  "summary_per_owner_counts": [
+    [
+      1,
+      100
+    ]
+  ],
+  "summary_contents_verified": true,
+  "owner_fact_counts": [
+    [
+      60,
+      100
+    ]
+  ],
+  "max_queue": 309,
+  "oldest_queue_seconds": 25.98,
+  "transport_429": 4,
+  "early_send_violations": 0,
+  "final_jobs": {
+    "sent": 12596,
+    "superseded": 206
+  },
+  "generator_errors": 0,
+  "python": "3.13.13",
+  "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.43",
+  "cpu_count": 4,
+  "postgresql": "17.12 (Debian 17.12-1.pgdg13+1)",
+  "head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+  "passed": true
+}

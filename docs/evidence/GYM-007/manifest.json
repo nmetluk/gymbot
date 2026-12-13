@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "tested_head": "dd5ebce3541358a49556e36c2f19312cfe9aca40",
+  "code_ci": "https://github.com/nmetluk/gymbot/actions/runs/49097671814",
+  "load_ci": "https://github.com/nmetluk/gymbot/actions/runs/49097671454",
+  "files_sha256": {
+    "acceptance.json": "4342527ecafae1e30b56fbdba87397117e91b21c3e83330c162d5a7c1430031f",
+    "load-normal.json": "cceb193e810e8dfe3d1133513044a5873919422d0b179a6e19577f69de209256",
+    "load-retry.json": "81fcf2d3439fde2db0bf5d39c5a810f8ce584c759a7155050b4addf68a703419"
+  }
+}
