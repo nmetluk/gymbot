@@ -162,3 +162,75 @@ async def test_declining_only_pending_changes_opens_waiting_target(client):
     assert "Программа: Второй" in message.text
     assert (await active(c))["items"] == []
     assert not await rows(c.engine, plan_set)
+
+
+@pytest.mark.parametrize("route", ["pop", "replace"])
+async def test_clean_editor_keeps_deferred_add_and_can_finish_after_restart(
+    client, route
+):
+    c = client
+    await c.new_program("Первая")
+    await c.new_exercise("Исходное")
+    await c.add_save(("15",))
+    await c.click("1. Исходное")
+    await c.click("Редактировать подходы")
+    if route == "pop":
+        await c.click("8")
+    else:
+        await c.click("Изменить подход")
+        await c.send("1")
+        await c.click("Заменить")
+        await c.send("8")
+    await c.new_program("Вторая")
+    await c.click("Добавить упражнение")
+    await c.send("Будущее")
+    await c.send("Синтетическое описание")
+    await c.click("Продолжить черновик")
+    if route == "pop":
+        await c.click("Убрать последний")
+    else:
+        await c.click("Изменить подход")
+        await c.send("1")
+        await c.click("Заменить")
+        await c.send("15")
+    await c.click("На главную")
+    await c.restart()
+    await c.click("Продолжить черновик")
+    assert "💾 Сохранить" not in labels((await c.current())[0])
+    await c.click("Продолжить добавление")
+    entry = next(r for r in await rows(c.engine, exercise) if r["name"] == "Будущее")
+    assert entry["description"] == "Синтетическое описание"
+    assert (await active(c))["exercise_id"] == entry["id"]
+    assert [r["raw"] for r in await rows(c.engine, plan_set)] == ["15"]
+
+
+@pytest.mark.parametrize("replace", [False, True])
+async def test_second_proposal_needs_explicit_replacement(client, replace):
+    c = client
+    await c.new_program("Исходная")
+    await c.new_exercise("Первое")
+    await c.click("15")
+    for number in ("Один", "Два"):
+        await c.new_program("План " + number)
+        await c.click("Добавить упражнение")
+        await c.send("Цель " + number)
+        await c.send("Описание " + number)
+    assert (await active(c))["return_state"]["pending_add"][
+        "description"
+    ] == "Описание Один"
+    assert "Сохранён предыдущий выбор" in (await c.current())[0].text
+    if replace:
+        await c.click("Заменить отложенный выбор")
+    else:
+        await c.click("Назад")
+    await c.send("/start")
+    await c.restart()
+    await c.click("Продолжить черновик")
+    await c.click("Сохранить")
+    number = "Два" if replace else "Один"
+    entry = next(
+        r for r in await rows(c.engine, exercise) if r["name"] == "Цель " + number
+    )
+    assert entry["description"] == "Описание " + number
+    assert (await active(c))["exercise_id"] == entry["id"]
+    assert len(await rows(c.engine, exercise)) == 2

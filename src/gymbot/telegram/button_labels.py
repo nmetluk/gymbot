@@ -75,6 +75,8 @@ ACTION_ICONS = {
     "pop": "↩️",
     "set_copy": "📋",
     "set_delete": "🗑️",
+    "continue_selection": "▶️",
+    "replace_selection": "🔄",
     "discard_preview": "↩️",
     "append_preview": "➕",
     "separate": "📋",

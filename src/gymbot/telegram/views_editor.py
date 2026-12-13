@@ -1,5 +1,6 @@
 """Представления каталога: editor."""
 
+from gymbot.catalog.repository import CatalogError
 from gymbot.storage.schema import exercise, plan_slot, program
 from gymbot.telegram.catalog_ui import (
     Button,
@@ -10,6 +11,21 @@ from gymbot.telegram.catalog_ui import (
     number_page,
     prompt,
 )
+
+
+async def selection_heading(views, selection):
+    try:
+        if "create_name" in selection:
+            plan = await views.repo.get(program, selection["program_id"])
+            heading = format_exercise_heading(
+                plan, {"name": selection["create_name"]}, None
+            )
+            if selection["description"]:
+                heading += "\nОписание: " + selection["description"]
+            return heading
+        return await views.exercise_heading(None, selection)
+    except CatalogError:
+        return "Цель больше недоступна."
 
 
 async def render(self, state):
@@ -56,8 +72,22 @@ async def render(self, state):
                 )
             ],
         ]
-        if values and not pending and await self.editor.changed(draft):
-            rows.append([Button("Сохранить", "save", {"editor_id": str(draft["id"])})])
+        if not pending:
+            if await self.editor.changed(draft):
+                if values:
+                    rows.append(
+                        [Button("Сохранить", "save", {"editor_id": str(draft["id"])})]
+                    )
+            elif draft["return_state"].get("pending_add"):
+                rows.append(
+                    [
+                        Button(
+                            "Продолжить добавление",
+                            "continue_selection",
+                            {"editor_id": str(draft["id"])},
+                        )
+                    ]
+                )
         rows += [
             [
                 nav(
@@ -100,14 +130,28 @@ async def render(self, state):
             lines = ["Сначала завершите открытый черновик.", target]
             cancel_context["after_cancel"] = state["back"]
             if selection := state.get("pending_add"):
-                if "create_name" in selection:
-                    target_plan = await self.repo.get(program, selection["program_id"])
-                    selected = format_exercise_heading(
-                        target_plan, {"name": selection["create_name"]}, None
-                    )
-                else:
-                    selected = await self.exercise_heading(None, selection)
-                lines.extend(["Затем откроется набор подходов:", selected])
+                lines.extend(
+                    [
+                        "Затем откроется набор подходов:",
+                        await selection_heading(self, selection),
+                    ]
+                )
+            if proposed := state.get("proposed_add"):
+                lines.extend(
+                    [
+                        "Сохранён предыдущий выбор. Заменить его новым?",
+                        await selection_heading(self, proposed),
+                    ]
+                )
+                rows.append(
+                    [
+                        Button(
+                            "Заменить отложенный выбор",
+                            "replace_selection",
+                            {"editor_id": state["editor_id"]},
+                        )
+                    ]
+                )
         else:
             lines = ["Сравните изменения перед подтверждением.", target]
             current = []

@@ -58,6 +58,7 @@ class Editor:
         draft = await self.active()
         if (
             draft
+            and not draft["return_state"].get("pending_add")
             and not draft["return_state"].get("pending_preview")
             and not await self.changed(draft)
         ):

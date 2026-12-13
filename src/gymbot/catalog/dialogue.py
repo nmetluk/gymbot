@@ -150,6 +150,7 @@ class Catalogue:
         if action == "navigate":
             if (
                 self.state.get("view") == "editor_busy"
+                and not self.state.get("proposed_add")
                 and self.state.get("pending_add")
                 and data.get("_navigation") == "back"
             ):
@@ -162,6 +163,14 @@ class Catalogue:
         elif action == "start_program":
             await self.repo.get(program, data["program_id"])
             self.state = {"view": "unavailable"}
+        elif action == "replace_selection":
+            if self.state.get("view") != "editor_busy" or not self.state.get(
+                "proposed_add"
+            ):
+                raise CatalogError("Откройте актуальный выбор упражнения.")
+            selection = self.state.pop("proposed_add")
+            await self.editor.remember_selection(self.state["editor_id"], selection)
+            self.state["pending_add"] = selection
         elif action == "open_editor":
             await self.open_editor(data)
         elif action in (
@@ -175,6 +184,7 @@ class Catalogue:
             "set_delete",
             "append_preview",
             "discard_preview",
+            "continue_selection",
         ):
             draft = await self.editor.get(data["editor_id"])
             if action == "add":
@@ -191,6 +201,19 @@ class Catalogue:
                 )
                 await self.open_selection(draft["return_state"].get("pending_add"))
                 return "editor.saved"
+            elif action == "continue_selection":
+                selection = draft["return_state"].get("pending_add")
+                if (
+                    not selection
+                    or draft["return_state"].get("pending_preview")
+                    or await self.editor.changed(draft)
+                ):
+                    raise CatalogError(
+                        "Сначала завершите изменения текущего черновика."
+                    )
+                self.state = await self.editor.cancel(draft["id"])
+                await self.open_selection(selection)
+                return "catalog.changed"
             elif action == "cancel_editor":
                 back = await self.editor.cancel(draft["id"])
                 self.state = data.get("after_cancel", back)
@@ -318,15 +341,20 @@ class Catalogue:
                 or not data["return_state"].get("choose_program")
             ):
                 raise
-            await self.editor.remember_selection(error.editor_id, data)
-            self.state = {
-                "view": "editor_busy",
-                "editor_id": error.editor_id,
-                "back": data["return_state"],
-                "pending_add": data,
-            }
+            await self.defer_selection(error.editor_id, data, data["return_state"])
         else:
             self.state = {"view": "editor", "id": str(draft["id"])}
+
+    async def defer_selection(self, identifier, selection, back):
+        draft = await self.editor.get(identifier)
+        previous = draft["return_state"].get("pending_add")
+        self.state = {"view": "editor_busy", "editor_id": str(identifier), "back": back}
+        fields = ("program_id", "exercise_id", "create_name", "description")
+        if previous and any(previous.get(k) != selection.get(k) for k in fields):
+            self.state.update(pending_add=previous, proposed_add=selection)
+        else:
+            await self.editor.remember_selection(identifier, selection)
+            self.state["pending_add"] = selection
 
     async def open_selection(self, selection):
         if selection is None:
@@ -425,13 +453,7 @@ class Catalogue:
                     "description": validate_field(Field.DESCRIPTION, text),
                     "return_state": state["back"],
                 }
-                await self.editor.remember_selection(active["id"], selection)
-                self.state = {
-                    "view": "editor_busy",
-                    "editor_id": str(active["id"]),
-                    "back": state,
-                    "pending_add": selection,
-                }
+                await self.defer_selection(active["id"], selection, state)
                 return "catalog.input"
             entry = await self.repo.create(exercise, state["name"], text)
             if state.get("choose_program"):
