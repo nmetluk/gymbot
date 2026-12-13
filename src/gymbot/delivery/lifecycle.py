@@ -11,6 +11,7 @@ import hashlib
 
 import psycopg
 import sqlalchemy as sa
+from psycopg import sql
 from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.storage.schema import poll_cursor
@@ -23,7 +24,10 @@ class SenderLifecycle:
         self.epoch = None
         self.key = None
         self.gate_key = None
+        self.send_key = None
+        self.send_owned = False
         self.backend_pid = None
+        self.schema = None
         self.cold = False
         self.fenced = False
 
@@ -38,12 +42,18 @@ class SenderLifecycle:
                 )
             )
             schema = await c.scalar(sa.text("SELECT current_schema()"))
+            self.schema = schema
         digest = hashlib.sha256(
             f"gymbot:sender:{schema}:{self.bot_id}:{self.epoch}".encode()
         ).digest()
         self.key = -1 - (int.from_bytes(digest[:8], "big") & (2**63 - 1))
         gate_digest = hashlib.sha256(digest + b":startup-gate").digest()
         self.gate_key = -1 - (int.from_bytes(gate_digest[:8], "big") & (2**63 - 1))
+        # Одна внешняя попытка на schema/bot, включая разные эпохи.
+        send_digest = hashlib.sha256(
+            f"gymbot:send-gate:v1:{schema}:{self.bot_id}".encode()
+        ).digest()
+        self.send_key = -1 - (int.from_bytes(send_digest[:8], "big") & (2**63 - 1))
         # Отдельная libpq-сессия не занимает checkout пула бизнес-транзакций.
         url = self.engine.url.set(drivername="postgresql").render_as_string(
             hide_password=False
@@ -72,26 +82,91 @@ class SenderLifecycle:
             await self.connection.execute("SELECT pg_advisory_unlock(%s)", (self.key,))
         await self.connection.execute("SELECT pg_advisory_unlock(%s)", (self.gate_key,))
 
-    async def active(self):
+    @property
+    def alive(self):
+        return (
+            not self.fenced
+            and self.connection is not None
+            and not self.connection.closed
+        )
+
+    async def active(self, *, job=None, now=None):
         if self.fenced:
             return False
         if self.connection is None or self.connection.closed:
             self.fenced = True
             return False
+        connection = self.connection
         try:
-            cursor = await self.connection.execute("SELECT pg_backend_pid()")
-            backend = (await cursor.fetchone())[0]
             async with self.engine.connect() as c:
                 current = await c.scalar(
                     sa.select(poll_cursor.c.delivery_epoch).where(
                         poll_cursor.c.bot_id == self.bot_id
                     )
                 )
-            if backend != self.backend_pid or current != self.epoch:
+            if current != self.epoch:
                 self.fenced = True
+                return False
+            # Последний SQL-await перед transport — на самой guard-сессии,
+            # после закрытия engine-транзакции. Проверяем epoch и backend вместе.
+            if job is None:
+                query = sql.SQL(
+                    "SELECT pg_backend_pid(),delivery_epoch FROM {}.poll_cursor "
+                    "WHERE bot_id=%s"
+                ).format(sql.Identifier(self.schema))
+                values = (self.bot_id,)
+            else:
+                query = sql.SQL(
+                    "SELECT pg_backend_pid(),delivery_epoch, EXISTS(SELECT 1 FROM "
+                    "{}.outbox WHERE id=%s AND status='sending' AND lease_token=%s "
+                    "AND dispatch_admitted AND lease_until>%s) FROM {}.poll_cursor "
+                    "WHERE bot_id=%s"
+                ).format(sql.Identifier(self.schema), sql.Identifier(self.schema))
+                values = (job["id"], job["lease_token"], now, self.bot_id)
+            cursor = await connection.execute(query, values)
+            row = await cursor.fetchone()
+            if row is None or row[:2] != (self.backend_pid, self.epoch):
+                self.fenced = True
+            elif job is not None and not row[2]:
+                return False
         except Exception:
             self.fenced = True
         return not self.fenced
+
+    async def acquire_send(self):
+        if not self.alive:
+            return False
+        connection = self.connection
+        if connection is None or connection.closed:
+            self.fenced = True
+            return False
+        try:
+            cursor = await connection.execute(
+                "SELECT pg_try_advisory_lock(%s)", (self.send_key,)
+            )
+            self.send_owned = (await cursor.fetchone())[0]
+            return self.send_owned
+        except BaseException:
+            # Отмена могла потерять ответ уже успешного try-lock.
+            self.fenced = True
+            connection.pgconn.finish()
+            raise
+
+    async def release_send(self):
+        if not self.send_owned:
+            return
+        self.send_owned = False
+        connection = self.connection
+        if connection is not None and not connection.closed:
+            try:
+                await connection.execute(
+                    "SELECT pg_advisory_unlock(%s)", (self.send_key,)
+                )
+            except BaseException:
+                # Повреждённую сессию нельзя оставить владельцем допуска.
+                self.fenced = True
+                connection.pgconn.finish()
+                raise
 
     async def close(self):
         self.fenced = True

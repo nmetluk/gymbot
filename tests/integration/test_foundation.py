@@ -31,6 +31,7 @@ from gymbot.telegram.transport import (
     UnknownDelivery,
 )
 from gymbot.version import SERVICE_VERSION
+from tests.integration.admission import admitted_claim
 
 pytestmark = pytest.mark.asyncio
 START_MENU = f"{MENU}\n\nВерсия бота: {SERVICE_VERSION}"
@@ -202,7 +203,8 @@ async def test_expired_sending_is_uncertain_not_resent(database):
     clock = Clock()
     await Application(database, 999, clock).process_update(synthetic_update())
     worker = Worker(database, 999, MemoryTransport(), clock)
-    assert await worker._claim() is not None  # смерть после записи попытки
+    frame = await worker._claim()
+    assert await admitted_claim(worker, frame)  # HTTP мог начаться после допуска
     clock.advance(31)
     restarted_transport = MemoryTransport()
     assert await Worker(database, 999, restarted_transport, clock).run_once()
@@ -336,8 +338,8 @@ async def test_expired_worker_cannot_confirm_delivered_response(database):
             clock.advance(31)
             # Другой worker уже восстановил истёкшую попытку как uncertain.
             cleanup = MemoryTransport()
-            assert await Worker(database, 999, cleanup, clock).run_once()
-            assert cleanup.deleted == [(101, 1001)]
+            assert not await Worker(database, 999, cleanup, clock).run_once()
+            assert cleanup.deleted == []  # send-gate удерживает первый HTTP
             assert not cleanup.sent
             return await super().send(message)
 

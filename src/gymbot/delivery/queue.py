@@ -64,6 +64,15 @@ async def record(c, job, now, status, reason="transport", details=None):
 
 
 async def budget(c, bot_id, chat_id):
+    current = await one(
+        c,
+        sa.select(delivery_budget)
+        .where(delivery_budget.c.bot_id == bot_id, delivery_budget.c.chat_id == chat_id)
+        .with_for_update(),
+    )
+    if current is not None:
+        return current
+
     await c.execute(
         insert(delivery_budget)
         .values(
@@ -134,12 +143,14 @@ async def lock_context(c, job):
     return dict(work=work, slot=slot, panel=panel, table=panel_table, timer=timer)
 
 
-async def invalid(c, job, ctx, now):
-    epoch = await c.scalar(
-        sa.select(poll_cursor.c.delivery_epoch).where(
-            poll_cursor.c.bot_id == job["bot_id"]
+async def invalid(c, job, ctx, now, *, current_epoch=None):
+    epoch = current_epoch
+    if epoch is None:
+        epoch = await c.scalar(
+            sa.select(poll_cursor.c.delivery_epoch).where(
+                poll_cursor.c.bot_id == job["bot_id"]
+            )
         )
-    )
     if epoch != job["delivery_epoch"]:
         return "suppressed_restore"
     if job["kind"] == "delete_input" and job["delete_before"] <= now:
