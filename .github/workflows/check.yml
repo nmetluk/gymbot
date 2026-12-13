@@ -49,4 +49,16 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.16"
+      - name: Start preinstalled PostgreSQL 17
+        shell: pwsh
+        run: |
+          $service = @(Get-Service -Name 'postgresql*' | Where-Object Name -Match '17$')
+          if ($service.Count -ne 1) { throw 'Expected one PostgreSQL 17 service' }
+          $service | Set-Service -StartupType Manual
+          $service | Start-Service
       - run: uv run --locked python scripts/windows_postgres.py
+      - name: Stop PostgreSQL on ephemeral runner
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Service -Name 'postgresql*' | Where-Object Name -Match '17$' | Stop-Service -Force

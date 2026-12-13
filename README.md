@@ -154,9 +154,10 @@ uv run --locked python scripts/check.py --integration
 Каждый тест создаёт случайную схему `gymbot_test_<uuid>` и удаляет только её;
 чужие схемы, public и данные основной БД не очищаются. CI независимо проверяет
 переносимый набор на трёх ОС, интеграцию на Linux с сервисом PostgreSQL 17
-и реальный путь migrate/demo/pytest на Windows с отдельным временным кластером.
+и реальный путь migrate/demo/pytest на Windows с отдельной случайной БД в предустановленном PostgreSQL.
 Windows job использует PG17 binaries из `PGBIN` [образа Windows 2025](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md#postgresql),
-проверяет major 17 и не устанавливает постоянную службу.
+проверяет major 17, запускает предустановленную службу одноразовой VM,
+создаёт/удаляет только собственную БД и затем останавливает службу.
 
 Минимальная гарантия доставки F: одна транзакция фиксирует дедупликацию,
 владельца, диалог, событие, outbox и курсор. Offset продвигается только по
