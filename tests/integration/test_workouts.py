@@ -1086,7 +1086,7 @@ async def test_free_text_captions_in_catalogue_and_workout_input(
     assert any(p["name"] == caption for p in await rows(database, program))
     await c.new_exercise(caption)
     await c.add_save(("15", "12"))
-    assert (await c.current())[0].text.startswith("№")
+    assert (await c.current())[0].text.splitlines()[0] == caption
     if caption == "Продолжить":
         from gymbot.storage.schema import dialog
 
