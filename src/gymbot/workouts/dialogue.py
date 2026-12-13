@@ -14,6 +14,7 @@ from gymbot.storage.schema import (
     work_slot,
 )
 from gymbot.telegram.button_labels import menu_action
+from gymbot.telegram.text_pages import caption
 from gymbot.workouts import cards, transfer
 from gymbot.workouts.repository import Workouts, uid
 from gymbot.workouts.views import MODES, WorkoutViews, button
@@ -25,6 +26,7 @@ class WorkoutDialogue:
         self.repo = Workouts(catalogue.connection, catalogue.owner, now)
         self.replacements = set()
         self.card_pages = {}
+        self.card_notices = {}
 
     @property
     def state(self):
@@ -215,7 +217,15 @@ class WorkoutDialogue:
             slot = await self.repo.slot(work, data["slot_id"])
             if "expected_slot" in data and slot["version"] != data["expected_slot"]:
                 raise CatalogError("Позиция изменилась. Откройте актуальную карточку.")
-        if operation == "cancel":
+        if operation in {"actual_page", "cancel"}:
+            if slot is not None and (
+                cards.actual_slot(self.state) != str(slot["id"])
+                or data.get("set_id") != self.state.get("set_id")
+            ):
+                raise CatalogError("Ввод уже закрыт.")
+            if operation == "actual_page":
+                self.state["actual_page"] = data["page"]
+                return "workout.view"
             self.view("hub", workout_id=str(work["id"]))
             return "workout.cancelled"
         if operation in ("hub", "text_page"):
@@ -313,6 +323,11 @@ class WorkoutDialogue:
                 expected_slot=slot["version"],
             )
             if operation == "credit":
+                if cards.actual_slot(self.state) == str(slot["id"]):
+                    # На сообщении 0.7.19 плановая кнопка могла пережить начало ввода.
+                    raise CatalogError(
+                        "Сначала завершите или отмените ввод результата."
+                    )
                 await self.repo.credit(work, slot, data["set_id"])
             elif operation == "skip":
                 await self.repo.credit(work, slot, data["set_id"], skip=True)
@@ -325,13 +340,22 @@ class WorkoutDialogue:
             elif operation == "undo":
                 await self.repo.undo(work, slot)
             elif operation == "actual_confirm":
-                if self.state.get("step") != "fact_confirm":
+                if (
+                    self.state.get("step") != "fact_confirm"
+                    or self.state.get("slot_id") != str(slot["id"])
+                    or self.state.get("set_id") != data.get("set_id")
+                    or self.state.get("expected_slot") != slot["version"]
+                ):
                     raise CatalogError("Подтверждение закрыто.")
                 value = self.state["value"]
                 if self.state.get("correction"):
                     await self.repo.correct(work, slot, self.state["set_id"], value)
                 else:
                     await self.repo.credit(work, slot, self.state["set_id"], value)
+                    self.card_notices[slot["id"]] = (
+                        f"Сохранено, подход №{self.state['number']}: "
+                        f"{caption(value, 180)}"
+                    )
             elif operation == "add_repeat":
                 items = await self.repo.sets(slot["id"])
                 await self.repo.add_set(
@@ -347,6 +371,16 @@ class WorkoutDialogue:
                 self.view(operation, **context, page=data.get("page", 0))
                 return "workout.prompt"
             elif operation in ("actual", "skip_prompt", "correct"):
+                if operation == "actual" and cards.actual_slot(self.state):
+                    if cards.actual_slot(self.state) == str(slot["id"]):
+                        return "workout.prompt"
+                    source = await self.repo.slot(work, self.state["slot_id"])
+                    self.state["actual_blocked_slot"] = str(slot["id"])
+                    self.card_notices[slot["id"]] = (
+                        f"Открыт ввод у упражнения №{source['position']} "
+                        f"«{caption(source['name'])}». Завершите или отмените его там."
+                    )
+                    return "workout.actual_busy"
                 if operation == "correct":
                     item = await self.repo.one(
                         sa.select(work_set).where(
@@ -385,7 +419,10 @@ class WorkoutDialogue:
         if step == "fact_input":
             recognize_result(text)
             self.state = dict(
-                state, step="fact_confirm", value=validate_field(Field.SET, text)
+                state,
+                step="fact_confirm",
+                actual_page=0,
+                value=validate_field(Field.SET, text),
             )
         elif step == "add_custom":
             slot = await self.repo.slot(work, state["slot_id"])
@@ -423,7 +460,18 @@ class WorkoutDialogue:
     async def render(self):
         return await WorkoutViews(self.repo, self.state).render()
 
-    async def prepared(self):
+    async def prepared(self, source_state):
+        # Открытие, подтверждение, ошибка и выход обновляют тот же work_card.
+        active_slot = cards.actual_slot(self.state)
+        for identifier in (cards.actual_slot(source_state), active_slot):
+            if identifier:
+                self.repo.dirty.add(uid(identifier))
+        blocked_before = source_state.get("actual_blocked_slot")
+        blocked_now = self.state.get("actual_blocked_slot")
+        if blocked_before != blocked_now or self.card_notices:
+            for identifier in (blocked_before, blocked_now):
+                if identifier:
+                    self.repo.dirty.add(uid(identifier))
         panels = list(self.repo.report_panels)
         if not self.repo.dirty:
             return panels
@@ -474,6 +522,10 @@ class WorkoutDialogue:
                         identifier,
                         replace=identifier in self.replacements,
                         page=self.card_pages.get(identifier),
+                        preserve_actions=str(identifier)
+                        in (blocked_before, blocked_now),
+                        actual=self.state if str(identifier) == active_slot else None,
+                        notice=self.card_notices.get(identifier),
                     )
                 )
         return panels

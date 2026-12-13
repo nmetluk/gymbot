@@ -156,12 +156,20 @@ async def test_home_during_workout_preserves_timer_and_source_card_keys(client):
     original_a, original_b = await c.position(1), await c.position(2)
     b_key = await c.position_button(2, "→ 1.")
     await c.press(1, "Другой результат")
-    tables = (workout, work_set, work_revision, work_card, work_timer)
+    tables = (workout, work_set, work_revision, work_timer)
+    cards_before = {p["message_id"]: p for p in await rows(c.engine, work_card)}
     before = {t.name: await rows(c.engine, t) for t in tables}
     await home(c)
     assert "▶️ Продолжить тренировку" in labels((await c.current())[0])
     for table in tables:
         assert await rows(c.engine, table) == before[table.name]
+    cards_after = {p["message_id"]: p for p in await rows(c.engine, work_card)}
+    assert cards_after.keys() == cards_before.keys()
+    assert cards_after[original_b[1]] == cards_before[original_b[1]]
+    assert (
+        cards_after[original_a[1]]["version"] > cards_before[original_a[1]]["version"]
+    )
+    assert await c.position_button(1, "Другой результат")
     assert (await c.position(1))[1] == original_a[1]
     assert (await c.position(2))[1] == original_b[1]
     await c.update(c.callback(*b_key))  # исходная карточка действует прямо из меню

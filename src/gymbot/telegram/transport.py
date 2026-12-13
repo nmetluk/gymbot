@@ -251,9 +251,15 @@ class TelegramTransport:
             )
             else "Готово"
         )
+        busy = reason == "workout.actual_busy"
+        if busy:
+            message = "Ввод открыт у другого упражнения. Завершите или отмените его."
         try:
             await self.bot.answer_callback_query(
-                callback_query_id=identifier, text=message, request_timeout=2
+                callback_query_id=identifier,
+                text=message,
+                show_alert=busy,
+                request_timeout=2,
             )
         except Exception:
             raise SafeError("Не удалось подтвердить кнопку Telegram.") from None

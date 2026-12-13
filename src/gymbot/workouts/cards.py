@@ -93,7 +93,7 @@ async def resolve(connection, callback, owner_id):
     )
 
 
-async def screen(repo, work, slot, page=None):
+async def screen(repo, work, slot, page=None, notice=None):
     total = await repo.c.scalar(
         sa.select(sa.func.count())
         .select_from(work_set)
@@ -136,10 +136,11 @@ async def screen(repo, work, slot, page=None):
         and (work["mode"] == "all_at_once" or work["current_slot_id"] == slot["id"])
     )
     lines = [
-        slot["name"],
-        slot["description"],
+        caption(slot["name"], 500) if notice else slot["name"],
+        notice or slot["description"],
         f"Упражнение {slot['position']} из {count_slots}. "
         f"Выполнено {done} из {total} подходов.",
+        slot["description"] if notice else None,
         f"Версия позиции {slot['version']}. "
         + (
             "Отложено"
@@ -242,7 +243,56 @@ async def full_text(repo, work, slot):
     return "\n".join(lines)
 
 
-async def prepare(repo, slot_id, *, replace=False, page=None, preserve_actions=False):
+def actual_slot(state):
+    if (
+        state.get("view") == "workout"
+        and state.get("step") in {"fact_input", "fact_confirm"}
+        and not state.get("correction")
+    ):
+        return state["slot_id"]
+    return None
+
+
+def actual_screen(slot, state):
+    heading = (
+        f"{caption(slot['name'], 500)}\n"
+        f"Упражнение №{slot['position']}. Подход №{state['number']}."
+    )
+    lines = []
+    rows = []
+    target = {"set_id": state["set_id"]}
+    if state.get("_notice"):
+        lines.append(state["_notice"])
+    lines.append(f"План: {state['old']}")
+    if state["step"] == "fact_input":
+        lines.append("Введите фактический результат, например 12(40кг).")
+    else:
+        lines.extend([f"Факт: {state['value']}", "Подтвердить результат?"])
+        rows.append([Button("Подтвердить", "w_actual_confirm", target)])
+    content = pages("\n".join(lines), 4000 - units(heading))
+    page = max(0, min(state.get("actual_page", 0), len(content) - 1))
+    body = f"{heading}\n{content[page]}"
+    if len(content) > 1:
+        body += f"\nТекст: {page + 1}/{len(content)}"
+        pager = []
+        for label, number in (("Текст ←", page - 1), ("Текст →", page + 1)):
+            if 0 <= number < len(content):
+                pager.append(Button(label, "w_actual_page", dict(target, page=number)))
+        rows.append(pager)
+    rows.append([Button("Отмена", "w_cancel", target)])
+    return Screen(body, rows)
+
+
+async def prepare(
+    repo,
+    slot_id,
+    *,
+    replace=False,
+    page=None,
+    preserve_actions=False,
+    actual=None,
+    notice=None,
+):
     work_id = await repo.c.scalar(
         sa.select(work_slot.c.workout_id).where(work_slot.c.id == slot_id)
     )
@@ -303,7 +353,10 @@ async def prepare(repo, slot_id, *, replace=False, page=None, preserve_actions=F
     }
     generation = panel["generation"] + bool(replace)
     version = panel["version"] + 1
-    view = await screen(repo, work, slot, page)
+    if actual is not None:
+        view = actual_screen(slot, actual)
+    else:
+        view = await screen(repo, work, slot, page, notice)
     keys = []
     keyboard = {"inline_keyboard": []}
     for row in view.rows:

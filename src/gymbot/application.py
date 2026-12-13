@@ -313,7 +313,9 @@ class Application:
                                 ) and not catalogue.editor_screen(catalogue.state):
                                     await catalogue.editor.pending()
                                 screen = await catalogue.render()
-                                work_panels = await catalogue.work.prepared()
+                                work_panels = await catalogue.work.prepared(
+                                    source_state
+                                )
                                 work_change = catalogue.work.repo.changed
                                 if catalogue.work.repo.closed:
                                     closed = await catalogue.work.repo.get(
@@ -415,6 +417,9 @@ class Application:
                                     screen = await catalogue.render()
                                 catalogue.state["_notice"] = str(error)
                                 catalogue.state["text_page"] = 0
+                                work_panels = await catalogue.work.prepared(
+                                    source_state
+                                )
                         event_context.update(
                             navigation_context(
                                 source_state,
@@ -512,7 +517,13 @@ class Application:
                 else (
                     "accepted"
                     if owner_id
-                    and reason not in ("stale", "validation", "unsupported_type")
+                    and reason
+                    not in (
+                        "stale",
+                        "validation",
+                        "unsupported_type",
+                        "workout.actual_busy",
+                    )
                     else "rejected"
                 ),
                 reason=reason,

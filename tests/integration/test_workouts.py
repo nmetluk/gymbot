@@ -675,6 +675,9 @@ async def test_cancel_invalid_fact_stale_confirmation_and_empty_mode(database):
     await c.send("10")
     confirm = await c.button("Подтвердить")
     await c.update(c.callback(*credit))
+    assert not await rows(database, work_revision)
+    await c.press(1, "Отмена")
+    await c.press(1, "→ 1.")
     await c.update(c.callback(*confirm))
     items = sorted(await rows(database, work_set), key=lambda i: i["position"])
     assert items[0]["actual_raw"] == "15" and items[1]["status"] == "waiting"
