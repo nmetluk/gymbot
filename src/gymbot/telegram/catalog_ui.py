@@ -85,6 +85,16 @@ def prompt(label, kind, back, **context):
     return nav(label, {"view": "input", "kind": kind, "back": back, **context})
 
 
+def list_button(draft, back):
+    identifier = str(draft["id"])
+    if draft["return_state"].get("pending_preview"):
+        return nav(
+            "Продолжить список",
+            {"view": "preview", "editor_id": identifier, "back": back},
+        )
+    return prompt("Вставить список", "set_list", back, editor_id=identifier)
+
+
 def number_page(values, state):
     page = max(0, min(int(state.get("page", 0)), max(0, (len(values) - 1) // 8)))
     state["page"] = page

@@ -1,6 +1,6 @@
 """Представления каталога: settings."""
 
-from gymbot.telegram.catalog_ui import Button, Screen, nav, prompt
+from gymbot.telegram.catalog_ui import Button, Screen, list_button, nav, prompt
 from gymbot.telegram.messages import EMPTY_PLAN
 
 
@@ -112,24 +112,18 @@ async def render(self, state):
             rows.insert(0, [Button("Пропустить", "skip_description")])
         if state["kind"] == "exercise_edit" and state["field"] == "description":
             rows.insert(0, [Button("Очистить описание", "clear_description")])
-        if state["kind"] == "set_custom":
-            rows.insert(
-                0,
-                [
-                    prompt(
-                        "Вставить список",
-                        "set_list",
-                        state["back"],
-                        editor_id=state["editor_id"],
-                    )
-                ],
-            )
         draft = (
             await self.editor.get(state["editor_id"])
             if state.get("editor_id")
             else None
         )
         text = prompts[state["kind"]]
+        if state["kind"] == "set_custom":
+            rows.insert(0, [list_button(draft, state["back"])])
+            if draft["return_state"].get("pending_preview"):
+                text = (
+                    "Введите один подход целиком или продолжите предварительный список."
+                )
         if state["kind"] == "rest":
             heading = await rest_heading(self, state)
             text = heading + "\n\n" + text

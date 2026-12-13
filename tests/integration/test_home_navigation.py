@@ -104,6 +104,9 @@ async def test_nested_editor_home_preserves_draft_and_returns_to_edits(client, s
         "30сек",
         "10",
     ]
+    if screen == "preview":
+        await c.click("Продолжить список")
+        await c.click("Отказаться от списка")
     await c.click("Сохранить")
     assert [
         s["raw"]

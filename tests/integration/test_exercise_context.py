@@ -222,7 +222,7 @@ async def test_picker_second_page_back_and_selected_exercise_id(client):
     assert saved["exercise_id"] == entry["id"] and saved["position"] == 1
 
 
-async def test_pending_new_exercise_insert_is_rolled_back_and_can_be_retried(client):
+async def test_pending_new_exercise_is_created_once_after_cancel(client):
     c = client
     await c.new_program("Утро")
     await c.new_exercise("База")
@@ -233,7 +233,6 @@ async def test_pending_new_exercise_insert_is_rolled_back_and_can_be_retried(cli
     assert "Сначала завершите" in (await screen(c)).text
     await c.click("Отменить правки")
     await c.click("Да, подтвердить")
-    await c.click("Пропустить")
     await heading(c, "Утро", "Другая")
     await c.add_save(("5",))
     assert len(await rows(c.engine, plan_slot)) == 1

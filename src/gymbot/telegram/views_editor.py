@@ -1,14 +1,31 @@
 """Представления каталога: editor."""
 
+from gymbot.catalog.repository import CatalogError
 from gymbot.storage.schema import exercise, plan_slot, program
 from gymbot.telegram.catalog_ui import (
     Button,
     Screen,
     format_exercise_heading,
+    list_button,
     nav,
     number_page,
     prompt,
 )
+
+
+async def selection_heading(views, selection):
+    try:
+        if "create_name" in selection:
+            plan = await views.repo.get(program, selection["program_id"])
+            heading = format_exercise_heading(
+                plan, {"name": selection["create_name"]}, None
+            )
+            if selection["description"]:
+                heading += "\nОписание: " + selection["description"]
+            return heading
+        return await views.exercise_heading(None, selection)
+    except CatalogError:
+        return "Цель больше недоступна."
 
 
 async def render(self, state):
@@ -35,6 +52,7 @@ async def render(self, state):
             ]
         else:
             rows.append([Button("Повторить", "repeat", disabled=True)])
+        pending = draft["return_state"].get("pending_preview")
         rows += [
             [
                 prompt(
@@ -43,12 +61,7 @@ async def render(self, state):
                     dict(state),
                     editor_id=str(draft["id"]),
                 ),
-                prompt(
-                    "Вставить список",
-                    "set_list",
-                    dict(state),
-                    editor_id=str(draft["id"]),
-                ),
+                list_button(draft, dict(state)),
             ],
             [
                 prompt(
@@ -59,8 +72,22 @@ async def render(self, state):
                 )
             ],
         ]
-        if values and await self.editor.changed(draft):
-            rows.append([Button("Сохранить", "save", {"editor_id": str(draft["id"])})])
+        if not pending:
+            if await self.editor.changed(draft):
+                if values:
+                    rows.append(
+                        [Button("Сохранить", "save", {"editor_id": str(draft["id"])})]
+                    )
+            elif draft["return_state"].get("pending_add"):
+                rows.append(
+                    [
+                        Button(
+                            "Продолжить добавление",
+                            "continue_selection",
+                            {"editor_id": str(draft["id"])},
+                        )
+                    ]
+                )
         rows += [
             [
                 nav(
@@ -80,6 +107,8 @@ async def render(self, state):
             f"Добавлено {len(values)} подходов. "
             "Выберите значение для следующего или отправьте один подход текстом.\n"
         )
+        if pending:
+            text += f"Есть предварительный список ({len(pending)}).\n"
         text += "\n".join(f"{number}. {item['raw']}" for number, item in page)
         return Screen(text, rows, draft)
     if view in ("editor_busy", "editor_conflict"):
@@ -101,8 +130,28 @@ async def render(self, state):
             lines = ["Сначала завершите открытый черновик.", target]
             cancel_context["after_cancel"] = state["back"]
             if selection := state.get("pending_add"):
-                selected = await self.exercise_heading(None, selection)
-                lines.extend(["Затем откроется набор подходов:", selected])
+                lines.extend(
+                    [
+                        "Затем откроется набор подходов:",
+                        await selection_heading(self, selection),
+                    ]
+                )
+            if proposed := state.get("proposed_add"):
+                lines.extend(
+                    [
+                        "Сохранён предыдущий выбор. Заменить его новым?",
+                        await selection_heading(self, proposed),
+                    ]
+                )
+                rows.append(
+                    [
+                        Button(
+                            "Заменить отложенный выбор",
+                            "replace_selection",
+                            {"editor_id": state["editor_id"]},
+                        )
+                    ]
+                )
         else:
             lines = ["Сравните изменения перед подтверждением.", target]
             current = []
@@ -182,18 +231,25 @@ async def render(self, state):
         )
     if view == "preview":
         draft = await self.editor.get(state["editor_id"])
-        page, navigation = number_page(list(enumerate(state["values"], 1)), state)
-        text = (
-            f"Предварительный список: {len(state['values'])} подходов.\n"
-            + "\n".join(f"{n}. {value}" for n, value in page)
+        values = draft["return_state"].get("pending_preview") or state.get("values", [])
+        page, navigation = number_page(list(enumerate(values, 1)), state)
+        text = f"Предварительный список: {len(values)} подходов.\n" + "\n".join(
+            f"{n}. {value}" for n, value in page
         )
         return Screen(
             text,
             [
                 [
                     Button(
-                        f"Добавить {len(state['values'])}",
+                        f"Добавить {len(values)}",
                         "append_preview",
+                        {"editor_id": state["editor_id"]},
+                    )
+                ],
+                [
+                    Button(
+                        "Отказаться от списка",
+                        "discard_preview",
                         {"editor_id": state["editor_id"]},
                     )
                 ],

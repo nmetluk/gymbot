@@ -13,6 +13,7 @@ async def render(self, state):
             state.get("query", ""),
             state.get("archived", False),
             page=state.get("page", 0),
+            exact=state.get("exact", False),
         )
         navigation = page_links(state, total)
         title = "Мои программы" if table is program else "Мои упражнения"
