@@ -36,12 +36,16 @@ POLL_IDLE_RESET_AFTER = timedelta(days=5)
 
 
 class Application:
-    def __init__(self, engine, bot_id: int, clock=None):
+    def __init__(self, engine, bot_id: int, clock=None, *, erasure_ledger=None):
         self.engine = engine
         self.bot_id = bot_id
         self.clock = clock or SystemClock()
+        self.erasure_ledger = erasure_ledger
 
     async def _cursor(self, connection):
+        from gymbot.operations.gate import require_ready
+
+        await require_ready(connection)
         await connection.execute(
             insert(poll_cursor).values(bot_id=self.bot_id).on_conflict_do_nothing()
         )
@@ -81,7 +85,9 @@ class Application:
             return cursor["next_offset"]
 
     @protected(Code.INPUT)
-    async def process_update(self, payload, *, received_at=None):
+    async def process_update(
+        self, payload, *, received_at=None, ingress_monotonic=None, correlation=None
+    ):
         update = (
             payload if isinstance(payload, Update) else Update.model_validate(payload)
         )
@@ -270,6 +276,35 @@ class Application:
                                         )
                                     elif action == "navigate":
                                         event_kind = "reports.navigate"
+                                if catalogue.erase_requested:
+                                    if self.erasure_ledger is None:
+                                        raise CatalogError(
+                                            "Удаление временно недоступно. "
+                                            "Попробуйте позже."
+                                        )
+                                    from gymbot.operations.erasure import erase
+
+                                    await erase(
+                                        connection, owner, self.erasure_ledger, now
+                                    )
+                                    await write_event(
+                                        connection,
+                                        bot_id=self.bot_id,
+                                        kind="account.deleted",
+                                        source="telegram",
+                                        now=now,
+                                        outcome="accepted",
+                                        reason="confirmed",
+                                    )
+                                    await connection.execute(
+                                        poll_cursor.update()
+                                        .where(poll_cursor.c.bot_id == self.bot_id)
+                                        .values(
+                                            next_offset=update.update_id + 1,
+                                            last_received_at=received_at,
+                                        )
+                                    )
+                                    return "account.deleted"
                                 screen = await catalogue.render()
                                 work_panels = await catalogue.work.prepared()
                                 work_change = catalogue.work.repo.changed

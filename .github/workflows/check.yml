@@ -35,13 +35,25 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      PGBIN: /usr/lib/postgresql/17/bin
       GYMBOT_TEST_DATABASE_URL: postgresql+psycopg://gymbot_test:synthetic_test_only@127.0.0.1:5432/gymbot_test
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.16"
-      - run: uv run --locked python scripts/check.py --integration
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+      - run: uv run --locked python scripts/check.py --integration --evidence acceptance-linux.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-linux-${{ github.sha }}
+          path: acceptance-linux.json
+          if-no-files-found: error
+          retention-days: 14
   postgres-windows:
     runs-on: windows-2025
     steps:

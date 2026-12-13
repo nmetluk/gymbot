@@ -1,0 +1,231 @@
+"""PG17 dump, потоковый AES-GCM и восстановление только в пустую БД."""
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import sqlalchemy as sa
+from alembic import command
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from gymbot.operations import gate
+from gymbot.operations.erasure import replay_rows
+from gymbot.operations.recovery import fence_rows
+from gymbot.safety import Code, protected
+from gymbot.storage.migrate import alembic_config
+
+MAGIC = b"GYMBOTBK1"
+CHUNK = 1024 * 1024
+
+
+def executable(name):
+    root = os.environ.get("PGBIN")
+    path = (
+        str(Path(root) / (name + (".exe" if os.name == "nt" else "")))
+        if root
+        else shutil.which(name)
+    )
+    if not path:
+        raise RuntimeError("pg17_binary_missing")
+    version = subprocess.run(
+        [path, "--version"], capture_output=True, check=True
+    ).stdout.decode("ascii", errors="replace")
+    if not re.search(r"\b17\.", version):
+        raise RuntimeError("pg17_binary_required")
+    return path
+
+
+def pg_call(engine, name, arguments):
+    environment = dict(os.environ)
+    if engine.url.password:
+        environment["PGPASSWORD"] = engine.url.password
+    url = engine.url.set(drivername="postgresql", password=None).render_as_string(
+        hide_password=False
+    )
+    subprocess.run(
+        [executable(name), *arguments, "--dbname", url],
+        env=environment,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+    )
+
+
+def encrypt(source, destination, key, info):
+    if len(key) != 32:
+        raise ValueError("key_length")
+    nonce = os.urandom(12)
+    encoded = json.dumps(info, sort_keys=True).encode()
+    header = MAGIC + nonce + struct.pack(">I", len(encoded)) + encoded
+    cipher = Cipher(algorithms.AES256(key), modes.GCM(nonce)).encryptor()
+    cipher.authenticate_additional_data(header)
+    with open(source, "rb") as incoming, open(destination, "xb") as outgoing:
+        os.chmod(destination, 0o600)
+        outgoing.write(header)
+        size = 0
+        while block := incoming.read(CHUNK):
+            size += len(block)
+            if size > 2**36 - 32:
+                raise ValueError("gcm_size_limit")
+            outgoing.write(cipher.update(block))
+        outgoing.write(cipher.finalize())
+        outgoing.write(cipher.tag)
+        outgoing.flush()
+        os.fsync(outgoing.fileno())
+
+
+def decrypt(source, destination, key):
+    with open(source, "rb") as incoming:
+        if incoming.read(len(MAGIC)) != MAGIC:
+            raise ValueError("backup_format")
+        nonce = incoming.read(12)
+        length = struct.unpack(">I", incoming.read(4))[0]
+        if not 0 < length < 4096:
+            raise ValueError("backup_metadata")
+        encoded = incoming.read(length)
+        header = MAGIC + nonce + struct.pack(">I", length) + encoded
+        start = incoming.tell()
+        incoming.seek(-16, 2)
+        end = incoming.tell()
+        tag = incoming.read(16)
+        if end < start:
+            raise ValueError("backup_size")
+        cipher = Cipher(algorithms.AES256(key), modes.GCM(nonce, tag)).decryptor()
+        cipher.authenticate_additional_data(header)
+        incoming.seek(start)
+        remaining = end - start
+        with open(destination, "wb") as outgoing:
+            os.chmod(destination, 0o600)
+            while remaining:
+                block = incoming.read(min(CHUNK, remaining))
+                if not block:
+                    raise ValueError("backup_truncated")
+                remaining -= len(block)
+                outgoing.write(cipher.update(block))
+            outgoing.write(
+                cipher.finalize()
+            )  # До успешной проверки pg_restore не вызывается.
+        info = json.loads(encoded)
+        if info["format_version"] != 1:
+            raise ValueError("backup_version")
+        return info
+
+
+@protected(Code.BACKUP)
+async def backup(engine, destination, key, now=None):
+    now = now or datetime.now(UTC)
+    async with engine.connect() as c:
+        await gate.require_ready(c)
+        schema = await c.scalar(sa.text("SELECT current_schema()"))
+        revision = await c.scalar(sa.text("SELECT version_num FROM alembic_version"))
+    info = dict(
+        format_version=1, created_at=now.isoformat(), schema=schema, revision=revision
+    )
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".gymbot-backup-", dir=destination.parent
+    ) as temporary:
+        raw = Path(temporary) / "snapshot.dump"
+        await asyncio.to_thread(
+            pg_call,
+            engine,
+            "pg_dump",
+            [
+                "--format=custom",
+                "--no-owner",
+                "--no-acl",
+                "--schema",
+                schema,
+                "--file",
+                str(raw),
+            ],
+        )
+        encrypted = Path(temporary) / "snapshot.enc"
+        await asyncio.to_thread(encrypt, raw, encrypted, key, info)
+        # Полный fsync архива предшествует атомарной публикации без перезаписи.
+        os.link(encrypted, destination)
+    return info
+
+
+@protected(Code.RESTORE)
+async def restore(engine, source, key, ledger, now=None):
+    now = now or datetime.now(UTC)
+    # Проверка внешнего журнала предшествует любой записи в целевую БД.
+    ledger.records()
+    with open(source, "rb") as incoming:
+        digest = hashlib.file_digest(incoming, "sha256").hexdigest()
+    with tempfile.TemporaryDirectory(prefix="gymbot-restore-") as temporary:
+        raw = Path(temporary) / "snapshot.dump"
+        info = await asyncio.to_thread(decrypt, source, raw, key)
+        if info["revision"] not in {"0006_reports_navigation", "0007_pilot"}:
+            raise ValueError("unsupported_backup_revision")
+        created = datetime.fromisoformat(info["created_at"])
+        if now - created > timedelta(days=30) or created > now + timedelta(minutes=5):
+            raise ValueError("backup_outside_retention")
+        schema = info["schema"]
+        async with engine.begin() as c:
+            progress = await gate.state(c, schema)
+            if progress is not None and progress["backup_digest"] != digest:
+                raise ValueError("different_restore_already_started")
+            if progress is None:
+                count = await c.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM pg_class c "
+                        "JOIN pg_namespace n ON n.oid=c.relnamespace "
+                        "WHERE n.nspname !~ '^pg_' "
+                        "AND n.nspname NOT IN ('information_schema','gymbot_control')"
+                    )
+                )
+                if count:
+                    raise ValueError("restore_target_not_empty")
+                await gate.prepare(c)
+                await c.execute(
+                    gate.restore_state.insert().values(
+                        schema_name=schema, backup_digest=digest, stage="importing"
+                    )
+                )
+        # Только служебная строка заблокирована во время внешнего pg_restore.
+        async with engine.begin() as c:
+            progress = await gate.state(c, schema, lock=True)
+            if progress["stage"] == "importing":
+                await asyncio.to_thread(
+                    pg_call,
+                    engine,
+                    "pg_restore",
+                    [
+                        "--single-transaction",
+                        "--exit-on-error",
+                        "--clean",
+                        "--if-exists",
+                        "--no-owner",
+                        "--no-acl",
+                        str(raw),
+                    ],
+                )
+                await gate.update(c, schema, stage="imported")
+        async with engine.begin() as c:
+            progress = await gate.state(c, schema, lock=True)
+            if progress["stage"] == "imported":
+                await c.run_sync(
+                    lambda sync: command.upgrade(alembic_config(sync), "head")
+                )
+                removed = await replay_rows(c, ledger, now)
+                await gate.update(c, schema, stage="replayed", erased_profiles=removed)
+        async with engine.begin() as c:
+            progress = await gate.state(c, schema, lock=True)
+            if progress["stage"] == "replayed":
+                epochs = await fence_rows(c, now)
+                await gate.update(c, schema, stage="ready", epochs=epochs)
+            progress = await gate.state(c, schema)
+    return dict(
+        info, erased_profiles=progress["erased_profiles"], epochs=progress["epochs"]
+    )

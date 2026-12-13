@@ -43,6 +43,7 @@ async def record(c, job, now, status, reason="transport", details=None):
     return await write_event(
         c,
         bot_id=job["bot_id"],
+        correlation=original["correlation_id"],
         kind="delivery." + status,
         source="worker",
         now=now,

@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from gymbot.telegram.transport import (
 
 
 @pytest.fixture
-def config_env(monkeypatch):
+def config_env(monkeypatch, tmp_path):
     for key in ("PGHOST", "PGHOSTADDR", "PGSERVICE", "GYMBOT_TELEGRAM_TOKEN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv(
@@ -31,6 +32,10 @@ def config_env(monkeypatch):
         "postgresql+psycopg://u:synthetic_password@localhost/test",
     )
     monkeypatch.setenv("GYMBOT_BOT_ID", "999")
+    monkeypatch.setenv(
+        "GYMBOT_ERASURE_KEY", base64.urlsafe_b64encode(b"E" * 32).decode()
+    )
+    monkeypatch.setenv("GYMBOT_ERASURE_LEDGER", str(tmp_path / "ledger.jsonl"))
     return monkeypatch
 
 
@@ -94,11 +99,15 @@ def test_technical_events_are_allowlisted(capsys):
     assert set(record) == {
         "schema_version",
         "service_version",
+        "database_revision",
         "timestamp",
         "severity",
         "code",
         "correlation_id",
         "outcome",
+        "phase",
+        "duration",
+        "duration_unit",
     }
     with pytest.raises(SafeError):
         emit("secret user text", Outcome.OK)

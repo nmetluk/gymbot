@@ -1,6 +1,8 @@
 """Один получатель: пакет разбирается последовательно, offset только после commit."""
 
 import asyncio
+from time import perf_counter
+from uuid import uuid4
 
 from sqlalchemy import text
 
@@ -21,27 +23,34 @@ class Poller:
             await self.acks.drain()
         updates = await self.transport.get_updates(offset, limit=self.acks.capacity)
         received_at = self.application.clock.now()
+        ingress = perf_counter()
         for update in updates:
             callback = (
                 update.get("callback_query")
                 if isinstance(update, dict)
                 else update.callback_query
             )
+            correlation = uuid4()
             try:
                 reason = await self.application.process_update(
-                    update, received_at=received_at
+                    update,
+                    received_at=received_at,
+                    ingress_monotonic=ingress,
+                    correlation=correlation,
                 )
             except Exception:
                 if callback:
                     self.acks.add(
                         callback["id"] if isinstance(callback, dict) else callback.id,
                         "error",
+                        correlation=correlation,
                     )
                 raise
             if callback:
                 self.acks.add(
                     callback["id"] if isinstance(callback, dict) else callback.id,
                     reason,
+                    correlation=correlation,
                 )
         return len(updates)
 

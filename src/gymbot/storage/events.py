@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from gymbot.safety import correlation_id
 from gymbot.storage.schema import event
 
 
@@ -17,11 +18,13 @@ async def write_event(
     received_at=None,
     context=None,
     workout_change=None,
+    correlation=None,
 ):
     event_id = uuid4()
     await connection.execute(
         event.insert().values(
             id=event_id,
+            correlation_id=correlation or correlation_id(),
             schema_version=1,
             type=kind,
             source=source,

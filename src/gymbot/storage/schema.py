@@ -684,3 +684,24 @@ sa.Index(
     workout.c.started_at,
     workout.c.id,
 )
+
+
+# Сквозная техническая корреляция не содержит адресации Telegram.
+event.append_column(
+    sa.Column(
+        "correlation_id",
+        UUID(as_uuid=True),
+        nullable=False,
+        server_default=sa.text("gen_random_uuid()"),
+    )
+)
+sa.Index("event_correlation", event.c.correlation_id)
+
+erasure_receipt = sa.Table(
+    "erasure_receipt",
+    metadata,
+    sa.Column("operation_id", UUID(as_uuid=True), primary_key=True),
+    sa.Column("subject_digest", sa.Text, nullable=False),
+    sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+)

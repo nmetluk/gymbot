@@ -13,7 +13,23 @@ async def render(self, state):
             [
                 [prompt("Часовой пояс IANA", "zone", dict(state))],
                 [nav("Общий отдых", {"view": "rest", "back": dict(state)})],
+                [
+                    nav(
+                        "Удалить мои данные",
+                        {"view": "erase_confirmation", "back": dict(state)},
+                    )
+                ],
                 [nav("Назад", {"view": "main"})],
+            ],
+        )
+    if view == "erase_confirmation":
+        return Screen(
+            "Удалить все ваши программы, факты, историю и заметки? "
+            "Действие необратимо. Доставка и таймеры остановятся. "
+            "Восстановление копии не вернёт удалённый профиль.",
+            [
+                [Button("Да, удалить все мои данные", "delete_account_confirm")],
+                [nav("Назад", state["back"])],
             ],
         )
     if view == "rest":

@@ -2,8 +2,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from gymbot.safety import Code, SafeError, protected
+from gymbot.version import DATABASE_REVISION
 
-REVISION = "0006_reports_navigation"
+REVISION = DATABASE_REVISION
 
 
 def make_engine(url: str, *, options=None):
@@ -25,6 +26,9 @@ async def check_database(engine, *, require_schema=True):
         if version // 10000 != 17:
             raise SafeError("Для Gymbot требуется PostgreSQL 17.")
         if require_schema:
+            from gymbot.operations.gate import require_ready
+
+            await require_ready(connection)
             revision = await connection.scalar(
                 text("SELECT version_num FROM alembic_version")
             )
