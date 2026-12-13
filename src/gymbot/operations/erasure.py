@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.safety import SafeError
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
     account,
     delivery_budget,
@@ -189,6 +190,7 @@ async def erase_rows(connection, owner):
 
 
 async def erase(connection, owner, ledger, now):
+    await mutation_guard(connection, exclusive=True)
     record = ledger.append(owner["id"], now)
     counts = await erase_rows(connection, owner)
     await connection.execute(
@@ -210,6 +212,7 @@ async def replay(engine, ledger, now):
 
 
 async def replay_rows(connection, ledger, now):
+    await mutation_guard(connection, exclusive=True)
     # expires_at — минимальный срок хранения копий, не срок действия намерения.
     # Сбой до commit и длительный простой не дают права вернуть профиль.
     subjects = {r["subject"] for r in ledger.records()}

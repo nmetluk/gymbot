@@ -7,6 +7,7 @@ from alembic.config import Config
 
 from gymbot.safety import Code, protected
 from gymbot.storage.database import check_database
+from gymbot.storage.locks import mutation_guard
 
 
 def alembic_config(connection):
@@ -22,6 +23,7 @@ def alembic_config(connection):
 async def upgrade(engine):
     await check_database(engine, require_schema=False)
     async with engine.begin() as connection:
+        await mutation_guard(connection, exclusive=True)
         await connection.run_sync(
             lambda conn: command.upgrade(alembic_config(conn), "head")
         )

@@ -4,6 +4,7 @@ import re
 
 import sqlalchemy as sa
 
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import metadata
 
 
@@ -18,6 +19,7 @@ async def provision(engine, migrator, runtime, backup):
     if len(set(names)) != 3:
         raise ValueError("distinct_roles_required")
     async with engine.begin() as c:
+        await mutation_guard(c, exclusive=True)
         schema = identifier(await c.scalar(sa.text("SELECT current_schema()")))
         for name, quoted in zip((migrator, runtime, backup), names, strict=True):
             existing = (

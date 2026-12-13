@@ -24,6 +24,7 @@ from gymbot.delivery.queue import (
 )
 from gymbot.delivery.selection import ready_heads
 from gymbot.safety import Code, Outcome, correlated, emit, protected
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
     delivery_budget,
     event,
@@ -57,11 +58,13 @@ class Worker:
             cold = await self.lifecycle.start()
             now = self.clock.now()
             async with self.engine.begin() as c:
+                await mutation_guard(c)
                 await recovery.fence(c, self.bot_id, now)
                 await recovery.expire(c, self.bot_id, now, epoch=self.lifecycle.epoch)
             if cold:
                 while True:
                     async with self.engine.begin() as c:
+                        await mutation_guard(c)
                         count = await timers.scan(
                             c,
                             self.bot_id,
@@ -83,6 +86,7 @@ class Worker:
 
     async def _maintain(self):
         async with self.engine.begin() as c:
+            await mutation_guard(c)
             now = self.clock.now()
             await recovery.fence(c, self.bot_id, now)
             await recovery.expire(c, self.bot_id, now, epoch=self.lifecycle.epoch)
@@ -94,6 +98,7 @@ class Worker:
             return None
         now = self.clock.now()
         async with self.engine.begin() as c:
+            await mutation_guard(c)
             common = await budget(c, self.bot_id, 0)
             if max(common["next_at"], common["paused_until"]) > now:
                 return None
@@ -210,6 +215,7 @@ class Worker:
             return None
         now = self.clock.now()
         async with self.engine.begin() as c:
+            await mutation_guard(c)
             ctx = await lock_context(c, claimed)
             job = await one(
                 c,
@@ -241,6 +247,7 @@ class Worker:
     async def _finish(self, job, status, message_id, delay, *, pause=False):
         now = self.clock.now()
         async with self.engine.begin() as c:
+            await mutation_guard(c)
             await budget(c, self.bot_id, 0)
             if pause:
                 await c.execute(

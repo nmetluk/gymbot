@@ -560,7 +560,8 @@ async def test_deleted_candidate_is_normal_during_delivery_maintenance(
         async def deleting_context(conn, job):
             async with database.begin() as other:
                 owner = (await other.execute(sa.select(account))).mappings().one()
-                await erase(other, owner, ledger, c.clock.now())
+                # Внешний SQL в обход protocol guard: проверяем пропавшую строку.
+                await erase_rows(other, owner)
             return await original(conn, job)
 
         if phase == "preflight":
@@ -677,7 +678,6 @@ async def test_erased_claim_candidate_does_not_recreate_private_budget(
     import importlib
 
     from gymbot.delivery.worker import Worker
-    from gymbot.operations.erasure import erase
     from gymbot.storage.schema import delivery_budget
     from gymbot.telegram.transport import MemoryTransport
 
@@ -693,7 +693,8 @@ async def test_erased_claim_candidate_does_not_recreate_private_budget(
         candidates = await original(conn, *args)
         async with database.begin() as other:
             owner = (await other.execute(sa.select(account))).mappings().one()
-            await erase(other, owner, ledger, c.clock.now())
+            # Внешний SQL в обход protocol guard: проверяем пропавшую строку.
+            await erase_rows(other, owner)
         return candidates
 
     worker = Worker(database, 999, MemoryTransport(), c.clock)
@@ -961,3 +962,152 @@ async def test_fifo_new_heads_age_while_known_edits_continue(database):
         assert observed == [(30, "Новый 1"), (31, "Новый 2")]
     finally:
         await worker.close()
+
+
+async def test_command_owner_lock_allows_worker_event_fk_without_deadlock(
+    database, monkeypatch
+):
+    import asyncio
+    import importlib
+
+    from gymbot.__main__ import synthetic_update
+
+    app_module = importlib.import_module("gymbot.application")
+    worker_module = importlib.import_module("gymbot.delivery.worker")
+    c = DeliveryClient(database)
+    await c.send("/start")
+    c.autoflush = False
+    await c.send("/start")  # Ожидающая правка известного меню.
+    app_has_owner, worker_has_card, app_attempts_card = [
+        asyncio.Event() for _ in range(3)
+    ]
+    present, lock_context = app_module.present, worker_module.lock_context
+
+    async def paused_present(*args, **kwargs):
+        app_has_owner.set()  # account уже заблокирован обработчиком команды.
+        await asyncio.wait_for(worker_has_card.wait(), 3)
+        app_attempts_card.set()
+        return await present(*args, **kwargs)
+
+    paused = False
+
+    async def paused_context(conn, job):
+        nonlocal paused
+        await asyncio.wait_for(app_has_owner.wait(), 3)
+        context = await lock_context(conn, job)
+        if not paused:
+            paused = True
+            worker_has_card.set()
+            await asyncio.wait_for(app_attempts_card.wait(), 3)
+        return context  # Следующий record берёт FK KEY SHARE на account.
+
+    monkeypatch.setattr(app_module, "present", paused_present)
+    monkeypatch.setattr(worker_module, "lock_context", paused_context)
+    payload = synthetic_update(next(c.updates), 101, "/start")
+    result = await asyncio.wait_for(
+        asyncio.gather(c.application.process_update(payload), c.worker.run_once()), 5
+    )
+    assert result == ["start", True]
+    assert await c.application.offset() == payload["update_id"] + 1
+    assert any(e["source"] == "worker" for e in await rows(database, event))
+    assert await c.application.process_update(payload) == "duplicate"
+
+
+async def test_erasure_waits_before_owner_while_worker_holds_chat_budget(
+    database, tmp_path, monkeypatch
+):
+    import asyncio
+    import importlib
+
+    from gymbot.storage.schema import card, delivery_budget
+
+    module = importlib.import_module("gymbot.delivery.worker")
+    app_module = importlib.import_module("gymbot.application")
+    c = DeliveryClient(database)
+    ledger = ErasureLedger(tmp_path / "ledger", b"E" * 32)
+    ledger.initialize()
+    c.application.erasure_ledger = ledger
+    await c.send("/start")
+    await c.send("Настройки")
+    await c.click("Удалить мои данные")
+    token, message_id = await c.button("Да, удалить все мои данные")
+    panel = (await rows(database, card))[0]
+    source = next(e for e in await rows(database, event) if e["owner_id"])
+    async with database.begin() as conn:
+        await conn.execute(
+            outbox.insert().values(
+                event_id=source["id"],
+                semantic_key="cross:erase-budget",
+                bot_id=999,
+                chat_id=101,
+                text=panel["text"],
+                keyboard=panel["keyboard"],
+                card_id=panel["id"],
+                card_generation=panel["generation"],
+                version=panel["version"],
+                available_at=c.clock.now(),
+                delivery_epoch=1,
+            )
+        )
+    budget_locked, proceed, exclusive_started = [asyncio.Event() for _ in range(3)]
+    deleting_pid = None
+    original = module.lock_context
+    original_guard = app_module.mutation_guard
+    paused = False
+
+    async def paused_context(conn, job):
+        nonlocal paused
+        if not paused:
+            paused = True
+            budget_locked.set()  # _claim уже держит global/chat budget и shared guard.
+            await asyncio.wait_for(proceed.wait(), 4)
+        return await original(conn, job)
+
+    monkeypatch.setattr(module, "lock_context", paused_context)
+
+    async def tracked_guard(conn, *, exclusive=False):
+        nonlocal deleting_pid
+        if exclusive:
+            deleting_pid = await conn.scalar(sa.text("SELECT pg_backend_pid()"))
+            exclusive_started.set()
+        await original_guard(conn, exclusive=exclusive)
+
+    monkeypatch.setattr(app_module, "mutation_guard", tracked_guard)
+    sending = asyncio.create_task(c.worker.run_once())
+    deleting = None
+    try:
+        await asyncio.wait_for(budget_locked.wait(), 3)
+        deleting = asyncio.create_task(
+            c.application.process_update(c.callback(token, message_id))
+        )
+        await asyncio.wait_for(exclusive_started.wait(), 3)
+        # Ждём фактическую блокировку exclusive advisory, не произвольную паузу.
+        for _ in range(100):
+            async with database.connect() as conn:
+                waiting = await conn.scalar(
+                    sa.text(
+                        "SELECT EXISTS(SELECT 1 FROM pg_locks "
+                        "WHERE pid=:pid AND locktype='advisory' "
+                        "AND mode='ExclusiveLock' AND NOT granted)"
+                    ),
+                    {"pid": deleting_pid},
+                )
+            if waiting:
+                break
+            await asyncio.sleep(0.01)
+        assert waiting and not deleting.done()
+        async with database.begin() as conn:
+            # Удаление пока не держит account: нет инверсии owner↔budget.
+            assert await conn.scalar(
+                sa.select(account.c.id).with_for_update(nowait=True)
+            )
+        proceed.set()
+        assert await asyncio.wait_for(deleting, 5) == "account.deleted"
+        assert await asyncio.wait_for(sending, 5)
+        assert not await rows(database, account) and not await rows(database, outbox)
+        assert all(b["chat_id"] == 0 for b in await rows(database, delivery_budget))
+    finally:
+        proceed.set()
+        await asyncio.gather(
+            sending, *([deleting] if deleting else []), return_exceptions=True
+        )

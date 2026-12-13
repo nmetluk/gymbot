@@ -4,6 +4,7 @@ import sqlalchemy as sa
 
 from gymbot.delivery.recovery import fence as suppress
 from gymbot.safety import Code, protected
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
     action_key,
     card,
@@ -21,6 +22,7 @@ async def fence(engine, now):
 
 
 async def fence_rows(c, now):
+    await mutation_guard(c, exclusive=True)
     bots = (
         (
             await c.execute(

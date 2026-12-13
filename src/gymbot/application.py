@@ -17,8 +17,10 @@ from gymbot.delivery.progress import refresh as refresh_progress
 from gymbot.domain import InputError
 from gymbot.safety import Code, Outcome, emit, protected
 from gymbot.storage.events import write_event
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
     account,
+    action_key,
     dialog,
     outbox,
     poll_cursor,
@@ -43,6 +45,7 @@ class Application:
         self.erasure_ledger = erasure_ledger
 
     async def _cursor(self, connection):
+        await mutation_guard(connection)
         from gymbot.operations.gate import require_ready
 
         await require_ready(connection)
@@ -93,7 +96,9 @@ class Application:
         )
         received_at = received_at or self.clock.now()
         now = self.clock.now()
+        erasing = await self._erasing(update)
         async with self.engine.begin() as connection:
+            await mutation_guard(connection, exclusive=erasing)
             cursor = await self._cursor(connection)
             claimed = await connection.scalar(
                 insert(processed_update)
@@ -172,7 +177,7 @@ class Application:
                                 .where(
                                     account.c.telegram_user_id == sender.id,
                                 )
-                                .with_for_update()
+                                .with_for_update(key_share=not erasing)
                             )
                         )
                         .mappings()
@@ -626,3 +631,28 @@ class Application:
             )
         emit(Code.INPUT, Outcome.OK)
         return reason
+
+    async def _erasing(self, update):
+        callback = update.callback_query
+        if (
+            callback is None
+            or callback.message is None
+            or not (callback.data or "").startswith("v1.p.")
+            or callback.message.chat.type != "private"
+            or callback.message.chat.id != callback.from_user.id
+        ):
+            return False
+        # Отдельная завершённая read-транзакция: ни одного lock до exclusive guard.
+        # Классификация не даёт разрешения: resolve повторно проверит привязку/версию.
+        async with self.engine.connect() as c:
+            return bool(
+                await c.scalar(
+                    sa.select(action_key.c.token)
+                    .join(account, account.c.id == action_key.c.owner_id)
+                    .where(
+                        action_key.c.token == callback.data,
+                        action_key.c.action == "delete_account_confirm",
+                        account.c.telegram_user_id == callback.from_user.id,
+                    )
+                )
+            )
