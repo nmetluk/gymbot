@@ -14,6 +14,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.16"
@@ -35,17 +37,37 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      PGBIN: /usr/lib/postgresql/17/bin
       GYMBOT_TEST_DATABASE_URL: postgresql+psycopg://gymbot_test:synthetic_test_only@127.0.0.1:5432/gymbot_test
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.16"
-      - run: uv run --locked python scripts/check.py --integration
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/gymbot-pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+      - run: uv run --locked python scripts/check.py --integration --evidence acceptance-linux.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-linux-${{ github.event.pull_request.head.sha || github.sha }}
+          path: acceptance-linux.json
+          if-no-files-found: error
+          retention-days: 14
   postgres-windows:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.11.16"

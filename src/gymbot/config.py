@@ -1,5 +1,6 @@
 """Конфигурация без раскрытия секретов при ошибке или repr."""
 
+import base64
 import os
 from dataclasses import dataclass, field
 from ipaddress import ip_address
@@ -14,6 +15,10 @@ class Settings:
     database_url: str = field(repr=False)
     bot_id: int
     token: str | None = field(default=None, repr=False)
+
+    erasure_key: bytes | None = field(default=None, repr=False)
+    erasure_path: str | None = field(default=None, repr=False)
+    backup_key: bytes | None = field(default=None, repr=False)
 
     @classmethod
     def from_env(cls, *, live: bool = False):
@@ -59,6 +64,30 @@ class Settings:
                 validate_token(token)
                 if int(token.split(":", 1)[0]) != bot_id:
                     raise ValueError
-            return cls(database_url, bot_id, token if live else None)
+
+            def key(name):
+                value = os.environ.get(name)
+                if value is None:
+                    return None
+                if len(value) not in {43, 44}:
+                    raise ValueError
+                value += "=" * (-len(value) % 4)
+                decoded = base64.b64decode(value, altchars=b"-_", validate=True)
+                if len(decoded) != 32:
+                    raise ValueError
+                return decoded
+
+            erasure_key = key("GYMBOT_ERASURE_KEY")
+            erasure_path = os.environ.get("GYMBOT_ERASURE_LEDGER")
+            if bool(erasure_key) != bool(erasure_path) or (live and not erasure_key):
+                raise ValueError
+            return cls(
+                database_url,
+                bot_id,
+                token if live else None,
+                erasure_key,
+                erasure_path,
+                key("GYMBOT_BACKUP_KEY"),
+            )
         except Exception:
             raise SafeError("Проверьте переменные конфигурации Gymbot.") from None

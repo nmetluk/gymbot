@@ -22,6 +22,7 @@ class Catalogue:
         self.state = deepcopy(state) if state else {"view": "main"}
         self.work = WorkoutDialogue(self, now or SystemClock().now())
         self.reports = Reports(self)
+        self.erase_requested = False
 
     async def check_context(self, context):
         for table, field, key in (
@@ -105,6 +106,9 @@ class Catalogue:
             else:
                 self.state = {"view": "unavailable"}
                 return "not_available"
+        if action == "delete_account_confirm":
+            self.erase_requested = True
+            return "account.deleted"
         if action == "navigate":
             self.state = dict(data.get("target", data))
         elif action == "train":

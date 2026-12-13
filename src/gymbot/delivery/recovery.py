@@ -3,10 +3,12 @@
 import sqlalchemy as sa
 
 from gymbot.delivery.queue import lock_context, one, settle
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import outbox, poll_cursor, work_timer
 
 
 async def expire(c, bot_id, now, *, epoch):
+    await mutation_guard(c)
     candidates = (
         (
             await c.execute(
@@ -29,7 +31,7 @@ async def expire(c, bot_id, now, *, epoch):
         job = await one(
             c, sa.select(outbox).where(outbox.c.id == candidate["id"]).with_for_update()
         )
-        if job["status"] != "sending" or job["lease_until"] > now:
+        if job is None or job["status"] != "sending" or job["lease_until"] > now:
             continue
         panel = ctx["panel"]
         if (
@@ -67,6 +69,7 @@ async def expire(c, bot_id, now, *, epoch):
 
 
 async def fence(c, bot_id, now):
+    await mutation_guard(c)
     epoch = await c.scalar(
         sa.select(poll_cursor.c.delivery_epoch).where(poll_cursor.c.bot_id == bot_id)
     )
@@ -90,10 +93,15 @@ async def fence(c, bot_id, now):
         job = await one(
             c, sa.select(outbox).where(outbox.c.id == candidate["id"]).with_for_update()
         )
-        if job["delivery_epoch"] < epoch and job["status"] in (
-            "queued",
-            "retry",
-            "sending",
+        if (
+            job is not None
+            and job["delivery_epoch"] < epoch
+            and job["status"]
+            in (
+                "queued",
+                "retry",
+                "sending",
+            )
         ):
             await settle(c, job, "suppressed_restore", now, "delivery_epoch")
     await c.execute(

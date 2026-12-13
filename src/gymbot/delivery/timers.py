@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from gymbot.catalog.repository import CatalogError
 from gymbot.delivery.queue import one, settle
 from gymbot.storage.events import write_event
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
     account,
     notification_key,
@@ -46,6 +47,7 @@ async def resolve(connection, callback, owner_id):
 
 
 async def scan(c, bot_id, now, *, restart=False, expected_epoch=None):
+    await mutation_guard(c)
     rows = (
         (
             await c.execute(
@@ -86,7 +88,9 @@ async def scan(c, bot_id, now, *, restart=False, expected_epoch=None):
             .with_for_update(),
         )
         if (
-            timer["status"] not in ("pending", "queued")
+            work is None
+            or timer is None
+            or timer["status"] not in ("pending", "queued")
             or timer["bot_id"] != bot_id
             or timer["due_at"] is None
             or timer["due_at"] > now

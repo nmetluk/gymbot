@@ -1,5 +1,7 @@
 """Доступная голова каждого чата до LIMIT; правки известного сообщения приоритетны."""
 
+from datetime import timedelta
+
 import sqlalchemy as sa
 
 from gymbot.delivery.queue import READY
@@ -54,13 +56,27 @@ async def ready_heads(c, bot_id, now, epoch):
         )
     )
     # Лимит относится к доступным чатам, а не к первым N строкам одного чата.
+    # Обновление рабочей кнопки не должно ждать всех кадров хаба: иначе при
+    # допустимых 10 зачётах/с вспомогательная выдача задерживает следующий зачёт.
+    urgency = sa.case(
+        (outbox.c.available_at <= now - timedelta(seconds=30), 0),
+        (sa.and_(outbox.c.work_card_id.is_not(None), known.is_not(None)), 1),
+        (known.is_not(None), 2),
+        else_=3,
+    )
     heads = (
         sa.select(
             outbox.c.id.label("job_id"),
+            urgency.label("urgency"),
+            sa.func.coalesce(chat_budget.c.next_at, outbox.c.available_at).label(
+                "served_at"
+            ),
             sa.func.row_number()
             .over(
                 partition_by=outbox.c.chat_id,
                 order_by=(
+                    urgency,
+                    outbox.c.available_at,
                     sa.case((known.is_not(None), 0), else_=1),
                     outbox.c.id,
                 ),
@@ -103,7 +119,9 @@ async def ready_heads(c, bot_id, now, epoch):
                 sa.select(outbox)
                 .join(heads, heads.c.job_id == outbox.c.id)
                 .where(heads.c.position == 1)
-                .order_by(outbox.c.id)
+                # Сначала давнее обслуживание чата, затем локальный приоритет.
+                # Даже >100 непрерывных edit не скрывают готовый другой чат.
+                .order_by(heads.c.served_at.asc().nulls_first(), outbox.c.id)
                 .limit(100)
             )
         )

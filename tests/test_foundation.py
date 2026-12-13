@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from gymbot.telegram.transport import (
 
 
 @pytest.fixture
-def config_env(monkeypatch):
+def config_env(monkeypatch, tmp_path):
     for key in ("PGHOST", "PGHOSTADDR", "PGSERVICE", "GYMBOT_TELEGRAM_TOKEN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv(
@@ -31,6 +32,10 @@ def config_env(monkeypatch):
         "postgresql+psycopg://u:synthetic_password@localhost/test",
     )
     monkeypatch.setenv("GYMBOT_BOT_ID", "999")
+    monkeypatch.setenv(
+        "GYMBOT_ERASURE_KEY", base64.urlsafe_b64encode(b"E" * 32).decode()
+    )
+    monkeypatch.setenv("GYMBOT_ERASURE_LEDGER", str(tmp_path / "ledger.jsonl"))
     return monkeypatch
 
 
@@ -94,11 +99,15 @@ def test_technical_events_are_allowlisted(capsys):
     assert set(record) == {
         "schema_version",
         "service_version",
+        "database_revision",
         "timestamp",
         "severity",
         "code",
         "correlation_id",
         "outcome",
+        "phase",
+        "duration",
+        "duration_unit",
     }
     with pytest.raises(SafeError):
         emit("secret user text", Outcome.OK)
@@ -284,3 +293,14 @@ async def test_known_not_modified_edit_is_success(keyboard_only):
         Outgoing(101, "Текст", message_id=5, keyboard_only=keyboard_only)
     )
     assert result == 5
+
+
+def test_configuration_accepts_documented_unpadded_keys(config_env):
+    import secrets
+
+    generated = secrets.token_urlsafe(32)
+    config_env.setenv("GYMBOT_ERASURE_KEY", generated)
+    config_env.setenv("GYMBOT_BACKUP_KEY", generated)
+    settings = Settings.from_env()
+    assert len(settings.erasure_key) == len(settings.backup_key) == 32
+    assert generated not in repr(settings)

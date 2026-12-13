@@ -201,6 +201,11 @@ class TelegramTransport:
             raise UnknownDelivery() from None
 
     async def answer_callback(self, identifier, reason):
+        if reason == "account.deleted":
+            await self.bot.answer_callback_query(
+                identifier, text="Данные удалены. /start — начать заново."
+            )
+            return
         message = (
             "Откройте актуальную карточку."
             if reason

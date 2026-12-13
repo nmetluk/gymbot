@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.storage.events import write_event
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
     card,
     delivery_budget,
@@ -43,6 +44,7 @@ async def record(c, job, now, status, reason="transport", details=None):
     return await write_event(
         c,
         bot_id=job["bot_id"],
+        correlation=original["correlation_id"],
         kind="delivery." + status,
         source="worker",
         now=now,
@@ -81,6 +83,7 @@ async def budget(c, bot_id, chat_id):
 
 async def lock_context(c, job):
     """Первичный поиск только адресует строки. Затем общий порядок W → slot → card."""
+    await mutation_guard(c)
     work = None
     slot = None
     panel = None

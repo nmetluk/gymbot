@@ -16,6 +16,7 @@ SCREENS = frozenset(
         "set_actions",
         "preview",
         "settings",
+        "erase_confirmation",
         "rest",
         "confirm",
         "input",

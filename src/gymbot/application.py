@@ -17,8 +17,10 @@ from gymbot.delivery.progress import refresh as refresh_progress
 from gymbot.domain import InputError
 from gymbot.safety import Code, Outcome, emit, protected
 from gymbot.storage.events import write_event
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
     account,
+    action_key,
     dialog,
     outbox,
     poll_cursor,
@@ -36,12 +38,17 @@ POLL_IDLE_RESET_AFTER = timedelta(days=5)
 
 
 class Application:
-    def __init__(self, engine, bot_id: int, clock=None):
+    def __init__(self, engine, bot_id: int, clock=None, *, erasure_ledger=None):
         self.engine = engine
         self.bot_id = bot_id
         self.clock = clock or SystemClock()
+        self.erasure_ledger = erasure_ledger
 
     async def _cursor(self, connection):
+        await mutation_guard(connection)
+        from gymbot.operations.gate import require_ready
+
+        await require_ready(connection)
         await connection.execute(
             insert(poll_cursor).values(bot_id=self.bot_id).on_conflict_do_nothing()
         )
@@ -81,13 +88,17 @@ class Application:
             return cursor["next_offset"]
 
     @protected(Code.INPUT)
-    async def process_update(self, payload, *, received_at=None):
+    async def process_update(
+        self, payload, *, received_at=None, ingress_monotonic=None, correlation=None
+    ):
         update = (
             payload if isinstance(payload, Update) else Update.model_validate(payload)
         )
         received_at = received_at or self.clock.now()
         now = self.clock.now()
+        erasing = await self._erasing(update)
         async with self.engine.begin() as connection:
+            await mutation_guard(connection, exclusive=erasing)
             cursor = await self._cursor(connection)
             claimed = await connection.scalar(
                 insert(processed_update)
@@ -166,7 +177,7 @@ class Application:
                                 .where(
                                     account.c.telegram_user_id == sender.id,
                                 )
-                                .with_for_update()
+                                .with_for_update(key_share=not erasing)
                             )
                         )
                         .mappings()
@@ -270,6 +281,35 @@ class Application:
                                         )
                                     elif action == "navigate":
                                         event_kind = "reports.navigate"
+                                if catalogue.erase_requested:
+                                    if self.erasure_ledger is None:
+                                        raise CatalogError(
+                                            "Удаление временно недоступно. "
+                                            "Попробуйте позже."
+                                        )
+                                    from gymbot.operations.erasure import erase
+
+                                    await erase(
+                                        connection, owner, self.erasure_ledger, now
+                                    )
+                                    await write_event(
+                                        connection,
+                                        bot_id=self.bot_id,
+                                        kind="account.deleted",
+                                        source="telegram",
+                                        now=now,
+                                        outcome="accepted",
+                                        reason="confirmed",
+                                    )
+                                    await connection.execute(
+                                        poll_cursor.update()
+                                        .where(poll_cursor.c.bot_id == self.bot_id)
+                                        .values(
+                                            next_offset=update.update_id + 1,
+                                            last_received_at=received_at,
+                                        )
+                                    )
+                                    return "account.deleted"
                                 screen = await catalogue.render()
                                 work_panels = await catalogue.work.prepared()
                                 work_change = catalogue.work.repo.changed
@@ -591,3 +631,28 @@ class Application:
             )
         emit(Code.INPUT, Outcome.OK)
         return reason
+
+    async def _erasing(self, update):
+        callback = update.callback_query
+        if (
+            callback is None
+            or callback.message is None
+            or not (callback.data or "").startswith("v1.p.")
+            or callback.message.chat.type != "private"
+            or callback.message.chat.id != callback.from_user.id
+        ):
+            return False
+        # Отдельная завершённая read-транзакция: ни одного lock до exclusive guard.
+        # Классификация не даёт разрешения: resolve повторно проверит привязку/версию.
+        async with self.engine.connect() as c:
+            return bool(
+                await c.scalar(
+                    sa.select(action_key.c.token)
+                    .join(account, account.c.id == action_key.c.owner_id)
+                    .where(
+                        action_key.c.token == callback.data,
+                        action_key.c.action == "delete_account_confirm",
+                        account.c.telegram_user_id == callback.from_user.id,
+                    )
+                )
+            )

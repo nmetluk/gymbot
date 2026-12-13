@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from time import perf_counter
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -22,9 +23,11 @@ from gymbot.delivery.queue import (
     settle,
 )
 from gymbot.delivery.selection import ready_heads
-from gymbot.safety import Code, protected
+from gymbot.safety import Code, Outcome, correlated, emit, protected
+from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
     delivery_budget,
+    event,
     notification_key,
     outbox,
     work_timer,
@@ -48,14 +51,20 @@ class Worker:
         async with self.start_lock:
             if self.started:
                 return
+            from gymbot.operations.gate import require_ready
+
+            async with self.engine.connect() as c:
+                await require_ready(c)
             cold = await self.lifecycle.start()
             now = self.clock.now()
             async with self.engine.begin() as c:
+                await mutation_guard(c)
                 await recovery.fence(c, self.bot_id, now)
                 await recovery.expire(c, self.bot_id, now, epoch=self.lifecycle.epoch)
             if cold:
                 while True:
                     async with self.engine.begin() as c:
+                        await mutation_guard(c)
                         count = await timers.scan(
                             c,
                             self.bot_id,
@@ -77,6 +86,7 @@ class Worker:
 
     async def _maintain(self):
         async with self.engine.begin() as c:
+            await mutation_guard(c)
             now = self.clock.now()
             await recovery.fence(c, self.bot_id, now)
             await recovery.expire(c, self.bot_id, now, epoch=self.lifecycle.epoch)
@@ -88,6 +98,7 @@ class Worker:
             return None
         now = self.clock.now()
         async with self.engine.begin() as c:
+            await mutation_guard(c)
             common = await budget(c, self.bot_id, 0)
             if max(common["next_at"], common["paused_until"]) > now:
                 return None
@@ -115,6 +126,23 @@ class Worker:
                     .where(outbox.c.id == candidate["id"])
                     .with_for_update(),
                 )
+                if job is None:
+                    # Кандидат мог исчезнуть вместе с профилем после SELECT.
+                    from gymbot.storage.schema import account
+
+                    owner_exists = await c.scalar(
+                        sa.select(account.c.id).where(
+                            account.c.private_chat_id == candidate["chat_id"]
+                        )
+                    )
+                    if owner_exists is None:
+                        await c.execute(
+                            delivery_budget.delete().where(
+                                delivery_budget.c.bot_id == self.bot_id,
+                                delivery_budget.c.chat_id == candidate["chat_id"],
+                            )
+                        )
+                    continue
                 if job["status"] not in READY:
                     continue
                 bad = await invalid(c, job, ctx, now)
@@ -187,13 +215,15 @@ class Worker:
             return None
         now = self.clock.now()
         async with self.engine.begin() as c:
+            await mutation_guard(c)
             ctx = await lock_context(c, claimed)
             job = await one(
                 c,
                 sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
             )
             if (
-                job["status"] != "sending"
+                job is None
+                or job["status"] != "sending"
                 or job["lease_token"] != claimed["lease_token"]
                 or job["lease_until"] <= now
             ):
@@ -217,6 +247,7 @@ class Worker:
     async def _finish(self, job, status, message_id, delay, *, pause=False):
         now = self.clock.now()
         async with self.engine.begin() as c:
+            await mutation_guard(c)
             await budget(c, self.bot_id, 0)
             if pause:
                 await c.execute(
@@ -236,6 +267,9 @@ class Worker:
             current = await one(
                 c, sa.select(outbox).where(outbox.c.id == job["id"]).with_for_update()
             )
+            if current is None:
+                # Удаление не отменяет реальный общий Retry-After, применённый выше.
+                return
             if (
                 current["status"] != "sending"
                 or current["lease_token"] != job["lease_token"]
@@ -356,6 +390,18 @@ class Worker:
         job = await self._preflight(claimed)
         if job is None:
             return True
+        async with self.engine.connect() as c:
+            identifier = await c.scalar(
+                sa.select(event.c.correlation_id).where(event.c.id == job["event_id"])
+            )
+        if identifier is None:
+            return True  # Профиль и событие удалены после preflight, до HTTP.
+        with correlated(identifier):
+            return await self._deliver(job)
+
+    async def _deliver(self, job):
+        started = perf_counter()
+        emit(Code.DELIVERY, Outcome.OK, phase="attempt")
         message_id, delay = None, 1
         pause = False
         try:
@@ -390,4 +436,16 @@ class Worker:
             )
             delay = min(2 ** job["attempts"], 30)
         await self._finish(job, status, message_id, delay, pause=pause)
+        outcome = {
+            "sent": Outcome.OK,
+            "retry": Outcome.RETRY,
+            "uncertain": Outcome.UNCERTAIN,
+            "failed": Outcome.REJECTED,
+        }[status]
+        emit(
+            Code.DELIVERY,
+            outcome,
+            phase="finish",
+            duration_ms=(perf_counter() - started) * 1000,
+        )
         return True
