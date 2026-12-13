@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from gymbot.catalog.dialogue import Catalogue
 from gymbot.catalog.journal import navigation_context
 from gymbot.catalog.panels import present, resolve
+from gymbot.catalog.rendering import clear_notices
 from gymbot.catalog.repository import CatalogError
 from gymbot.clock import SystemClock
 from gymbot.delivery.progress import refresh as refresh_progress
@@ -25,8 +26,8 @@ from gymbot.storage.schema import (
     work_slot,
     work_timer,
 )
+from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.telegram.messages import INTRODUCTION, PRIVATE_ONLY
-from gymbot.telegram.text_pages import pages
 
 # Telegram может переиспользовать ID спустя неделю по своему времени.
 # Получение могло запоздать до 24 ч; ещё сутки запаса покрывают long polling
@@ -122,6 +123,7 @@ class Application:
 
             owner_id, response, panel = None, None, None
             work_panels, workout_summary, work_change = [], None, None
+            report_diagnostics = {}
             show_menu = False
             reason = "unsupported"
             callback = update.callback_query
@@ -211,7 +213,11 @@ class Application:
                                     event_kind = (
                                         "workout." + key["action"][2:]
                                         if key["action"].startswith("w_")
-                                        else "catalog." + key["action"]
+                                        else (
+                                            "reports." + key["action"][2:]
+                                            if key["action"].startswith("r_")
+                                            else "catalog." + key["action"]
+                                        )
                                     )
                                     event_context = {
                                         name: key["payload"][name]
@@ -250,6 +256,20 @@ class Application:
                                             "workout.input." + current["state"]["step"]
                                         )
                                     reason = await catalogue.execute(text=text)
+                                if (
+                                    catalogue.state.get("view") == "reports"
+                                    or source_state.get("view") == "reports"
+                                ):
+                                    if not callback:
+                                        event_kind = (
+                                            "reports.input"
+                                            if source_state.get("step")
+                                            in {"note_input", "fact_input"}
+                                            and text not in KNOWN_COMMANDS
+                                            else "reports.open"
+                                        )
+                                    elif action == "navigate":
+                                        event_kind = "reports.navigate"
                                 screen = await catalogue.render()
                                 work_panels = await catalogue.work.prepared()
                                 work_change = catalogue.work.repo.changed
@@ -263,13 +283,22 @@ class Application:
                                             closed, congratulate=True
                                         ),
                                     )
+                                report_diagnostics = (
+                                    catalogue.work.repo.report_diagnostics
+                                )
                                 for state, prefix in (
                                     (source_state, "from"),
                                     (catalogue.state, "to"),
                                 ):
-                                    if state.get("view") == "workout":
+                                    if state.get("view") in {"workout", "reports"}:
                                         event_context[prefix + "_step"] = state["step"]
-                                        for field in ("workout_id", "slot_id"):
+                                        for field in (
+                                            "workout_id",
+                                            "slot_id",
+                                            "set_id",
+                                            "exercise_id",
+                                            "program_id",
+                                        ):
                                             if state.get(field):
                                                 event_context[prefix + "_" + field] = (
                                                     state[field]
@@ -277,6 +306,44 @@ class Application:
                                                 event_context.setdefault(
                                                     field, state[field]
                                                 )
+                                if catalogue.state.get("view") == "reports":
+                                    current_report = catalogue.state
+                                    if current_report.get("period") in {
+                                        "week",
+                                        "month",
+                                        "year",
+                                    }:
+                                        event_context["period"] = current_report[
+                                            "period"
+                                        ]
+                                        event_context["period_offset"] = (
+                                            current_report.get("offset", 0)
+                                        )
+                                    for page_field in (
+                                        "page",
+                                        "slots_page",
+                                        "sets_page",
+                                    ):
+                                        if isinstance(
+                                            current_report.get(page_field), int
+                                        ):
+                                            event_context[page_field] = current_report[
+                                                page_field
+                                            ]
+                                if source_state.get("view") == "reports" and isinstance(
+                                    source_state.get("version"), int
+                                ):
+                                    event_context["expected_revision"] = source_state[
+                                        "version"
+                                    ]
+                                    if reason in {
+                                        "reports.note_save",
+                                        "reports.note_delete",
+                                        "reports.corrected_recomputed",
+                                    }:
+                                        event_context["result_revision"] = (
+                                            source_state["version"] + 1
+                                        )
                                 context_field = {
                                     "program": "program_id",
                                     "slot": "slot_id",
@@ -288,7 +355,7 @@ class Application:
                         except (CatalogError, InputError) as error:
                             reason = "validation" if valid_callback else "stale"
                             catalogue = Catalogue(
-                                connection, owner, current["state"], now
+                                connection, owner, clear_notices(current["state"]), now
                             )
                             if valid_callback:
                                 try:
@@ -296,7 +363,8 @@ class Application:
                                 except CatalogError:
                                     catalogue.state = {"view": "main"}
                                     screen = await catalogue.render()
-                                screen.text = str(error) + "\n\n" + screen.text
+                                catalogue.state["_notice"] = str(error)
+                                catalogue.state["text_page"] = 0
                         event_context.update(
                             navigation_context(
                                 source_state,
@@ -309,7 +377,9 @@ class Application:
                         if valid_callback:
                             if first:
                                 screen.text = INTRODUCTION + screen.text
-                            panel = await present(connection, owner, screen)
+                            panel = await present(
+                                connection, owner, screen, finalize=catalogue.finalize
+                            )
                             response = screen.text
                             show_menu = reason == "start"
                             await connection.execute(
@@ -387,6 +457,7 @@ class Application:
                     "editor.cancelled",
                     "workout.cancelled",
                     "workout.transfer_declined",
+                    "reports.cancelled",
                 )
                 else (
                     "accepted"
@@ -396,6 +467,35 @@ class Application:
                 ),
                 reason=reason,
             )
+            if reason == "reports.corrected_recomputed":
+                await write_event(
+                    connection,
+                    bot_id=self.bot_id,
+                    kind="records.recomputed",
+                    source="telegram",
+                    now=now,
+                    owner_id=owner_id,
+                    update_id=update.update_id,
+                    outcome="accepted",
+                    reason="effective_facts",
+                    context=dict(
+                        event_context,
+                        record_count=catalogue.work.repo.recomputed_records,
+                    ),
+                )
+            for identifier, count in report_diagnostics.items():
+                await write_event(
+                    connection,
+                    bot_id=self.bot_id,
+                    kind="report.negative_interval",
+                    source="telegram",
+                    now=now,
+                    owner_id=owner_id,
+                    update_id=update.update_id,
+                    outcome="rejected",
+                    reason="negative_interval",
+                    context=dict(workout_id=str(identifier), count=count),
+                )
             if work_change:
                 for notice in catalogue.work.repo.timer_events:
                     await write_event(
@@ -468,18 +568,18 @@ class Application:
                 )
             if workout_summary:
                 identifier, summary_text = workout_summary
-                await connection.execute(
-                    outbox.insert().values(
-                        event_id=event_id,
-                        bot_id=self.bot_id,
-                        chat_id=message.chat.id,
-                        semantic_key=f"summary:{identifier}",
-                        kind="summary",
-                        workout_id=identifier,
-                        text=pages(summary_text)[0] + "\nПолный результат: /result",
-                        available_at=now,
-                        delivery_epoch=cursor["delivery_epoch"],
-                    )
+                from gymbot.reports.delivery import enqueue
+
+                await enqueue(
+                    connection,
+                    bot_id=self.bot_id,
+                    owner_id=owner_id,
+                    chat_id=message.chat.id,
+                    event_id=event_id,
+                    epoch=cursor["delivery_epoch"],
+                    now=now,
+                    work_id=identifier,
+                    text=summary_text,
                 )
             await connection.execute(
                 poll_cursor.update()

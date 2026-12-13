@@ -4,6 +4,7 @@ SCREENS = frozenset(
     {
         "main",
         "workout",
+        "reports",
         "programs",
         "exercises",
         "program",
@@ -56,6 +57,7 @@ def navigation_context(source, target, action, payload, reason):
         "editor.cancelled",
         "workout.cancelled",
         "workout.transfer_declined",
+        "reports.cancelled",
     ):
         semantic = "cancel"
     elif action == "navigate":

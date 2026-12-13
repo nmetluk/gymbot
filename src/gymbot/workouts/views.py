@@ -26,53 +26,10 @@ class WorkoutViews:
         self.repo, self.state = repo, state
 
     async def summary(self, work, congratulate=False):
-        slots = await self.repo.slots(work)
-        totals = {"done": 0, "skipped": 0, "waiting": 0}
-        lines = [f"Тренировка: {work['program_name']} — {MODES[work['mode']]}"]
-        for slot in slots:
-            lines.append(f"{slot['position']}. {slot['name']}")
-            for item in await self.repo.sets(slot["id"]):
-                totals[item["status"]] += 1
-                value = item["actual_raw"] or item["plan_raw"]
-                lines.append(
-                    f"  {item['position']}. {value} — "
-                    + {"done": "Выполнен", "skipped": "Пропуск", "waiting": "Ожидает"}[
-                        item["status"]
-                    ]
-                    + (" (Дополнительный)" if item["origin"] == "extra" else "")
-                )
-        heading = (
-            "Тренировка прервана"
-            if work["status"] == "interrupted"
-            else (
-                "Тренировка идёт"
-                if work["status"] == "active"
-                else (
-                    "Нет выполненных подходов"
-                    if not totals["done"]
-                    else (
-                        "Тренировка завершена с пропусками"
-                        if totals["skipped"]
-                        else "Тренировка завершена"
-                    )
-                )
-            )
-        )
-        if (
-            congratulate
-            and work["status"] == "completed"
-            and totals["done"]
-            and not totals["skipped"]
-        ):
-            heading = "Поздравляем! " + heading
-        return "\n".join(
-            [
-                heading,
-                *lines,
-                f"Выполнено: {totals['done']}. Пропущено: {totals['skipped']}. "
-                f"Осталось: {totals['waiting']}.",
-            ]
-        )
+        from gymbot.reports.presentation import summary
+        from gymbot.reports.repository import ReportsRepository
+
+        return await summary(ReportsRepository(self.repo), work, congratulate)
 
     async def render(self):
         s = self.state

@@ -37,6 +37,9 @@ class Workouts:
         self.closed = None
         self.changed = None
         self.timer_events = []
+        self.report_diagnostics = {}
+        self.report_panels = []
+        self.recomputed_records = None
 
     async def one(self, statement):
         return (await self.c.execute(statement)).mappings().first()

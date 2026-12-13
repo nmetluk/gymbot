@@ -1,5 +1,6 @@
 """Независимые карточки позиций и ключи, связанные с конкретным подходом."""
 
+import json
 import secrets
 from uuid import uuid4
 
@@ -146,7 +147,27 @@ async def screen(repo, work, slot, page=None):
             else ("Тренировка идёт" if live else "Тренировка закрыта")
         ),
     ]
+    from gymbot.reports.presentation import previous_text
+    from gymbot.reports.repository import ReportsRepository
+
+    previous = await ReportsRepository(repo).previous(work, slot["exercise_id"])
     rows = []
+    if previous:
+        text = previous_text(previous, repo.owner["zone"])
+        preview = text[:600]
+        # Полное значение доступно по отдельному запросу, без потери строк.
+        lines.append(preview + ("…" if len(text) > len(preview) else ""))
+        rows.append(
+            [
+                Button(
+                    "Весь результат",
+                    "r_previous",
+                    dict(
+                        workout_id=str(work["id"]), exercise_id=str(slot["exercise_id"])
+                    ),
+                )
+            ]
+        )
     for item in items:
         prefix = (
             "✓ "
@@ -221,7 +242,7 @@ async def full_text(repo, work, slot):
     return "\n".join(lines)
 
 
-async def prepare(repo, slot_id, *, replace=False, page=None):
+async def prepare(repo, slot_id, *, replace=False, page=None, preserve_actions=False):
     work_id = await repo.c.scalar(
         sa.select(work_slot.c.workout_id).where(work_slot.c.id == slot_id)
     )
@@ -248,10 +269,41 @@ async def prepare(repo, slot_id, *, replace=False, page=None):
         .mappings()
         .one()
     )
+    existing = []
+    if preserve_actions and not replace:
+        existing = (
+            (
+                await repo.c.execute(
+                    sa.select(work_key).where(
+                        work_key.c.card_id == panel["id"],
+                        work_key.c.generation == panel["generation"],
+                        work_key.c.version == panel["version"],
+                        work_key.c.slot_version == slot["version"],
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        by_token = {key["token"]: key for key in existing}
+        if page is None:
+            for row in panel["keyboard"].get("inline_keyboard", []):
+                for button in row:
+                    key = by_token.get(button.get("callback_data"))
+                    if key and key["action"] == "w_card_page":
+                        page = key["payload"]["page"] + (
+                            1 if button["text"] == "←" else -1
+                        )
+                        break
+                if page is not None:
+                    break
+    reusable = {
+        (key["action"], json.dumps(key["payload"], sort_keys=True)): key["token"]
+        for key in existing
+    }
     generation = panel["generation"] + bool(replace)
     version = panel["version"] + 1
     view = await screen(repo, work, slot, page)
-    await repo.c.execute(work_key.delete().where(work_key.c.card_id == panel["id"]))
     keys = []
     keyboard = {"inline_keyboard": []}
     for row in view.rows:
@@ -268,7 +320,9 @@ async def prepare(repo, slot_id, *, replace=False, page=None):
                     }
                 )
                 continue
-            token = "v1.w." + secrets.token_urlsafe(16)
+            token = reusable.get(
+                (button.action, json.dumps(button.payload, sort_keys=True))
+            ) or "v1.w." + secrets.token_urlsafe(16)
             keys.append(
                 dict(
                     token=token,
@@ -289,8 +343,26 @@ async def prepare(repo, slot_id, *, replace=False, page=None):
                 }
             )
         keyboard["inline_keyboard"].append(buttons)
+    await repo.c.execute(
+        work_key.delete().where(
+            work_key.c.card_id == panel["id"],
+            work_key.c.token.not_in([key["token"] for key in keys]),
+        )
+    )
     if keys:
-        await repo.c.execute(work_key.insert(), keys)
+        statement = insert(work_key).values(keys)
+        await repo.c.execute(
+            statement.on_conflict_do_update(
+                index_elements=[work_key.c.token],
+                set_=dict(
+                    version=version, generation=generation, slot_version=slot["version"]
+                ),
+                where=sa.and_(
+                    work_key.c.card_id == panel["id"],
+                    work_key.c.owner_id == repo.owner["id"],
+                ),
+            )
+        )
     entities = [
         dict(
             type="italic",

@@ -15,8 +15,11 @@ async def render(self, state):
             [nav("Настройки", {"view": "settings"})],
             [Button("Начать тренировку", "train")],
             [
-                nav("История тренировок", {"view": "unavailable"}),
-                nav("Моя статистика", {"view": "unavailable"}),
+                nav("История тренировок", {"view": "reports", "step": "history"}),
+                nav(
+                    "Моя статистика",
+                    {"view": "reports", "step": "stats", "period": "month"},
+                ),
             ],
         ]
         draft = await self.editor.active()

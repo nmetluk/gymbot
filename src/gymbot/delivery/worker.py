@@ -317,7 +317,13 @@ class Worker:
                     )
                 await c.execute(table.update().where(condition).values(**values))
                 if panel["version"] != job["version"]:
-                    await repair(c, job, ctx, now, str(job["lease_token"]))
+                    await repair(
+                        c,
+                        job,
+                        dict(ctx, panel=dict(panel, message_id=message_id)),
+                        now,
+                        str(job["lease_token"]),
+                    )
                 if job["work_card_id"] and panel["message_id"] is None:
                     await progress.refresh(
                         c,
@@ -328,7 +334,7 @@ class Worker:
                         job["delivery_epoch"],
                         now,
                     )
-            if status == "sent" and job["kind"] == "timer":
+            if status == "sent" and job["kind"] in {"timer", "summary"}:
                 await c.execute(
                     notification_key.update()
                     .where(notification_key.c.outbox_id == job["id"])

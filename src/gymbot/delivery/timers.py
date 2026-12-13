@@ -36,7 +36,13 @@ async def resolve(connection, callback, owner_id):
         or callback.message.chat.type != "private"
     ):
         raise CatalogError("Кнопка недоступна. Откройте /resume.")
-    return dict(action="w_hub", payload={"workout_id": str(key["workout_id"])})
+    kind = await connection.scalar(
+        sa.select(outbox.c.kind).where(outbox.c.id == key["outbox_id"])
+    )
+    return dict(
+        action="r_result" if kind == "summary" else "w_hub",
+        payload={"workout_id": str(key["workout_id"])},
+    )
 
 
 async def scan(c, bot_id, now, *, restart=False, expected_epoch=None):
