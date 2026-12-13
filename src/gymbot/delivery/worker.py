@@ -1,4 +1,4 @@
-"""Короткие транзакции claim/preflight/finish; Telegram всегда вне блокировки."""
+"""Короткие SQL-фазы и узкий допуск HTTP; сеть всегда вне SQL-транзакции."""
 
 import asyncio
 from datetime import timedelta
@@ -31,6 +31,7 @@ from gymbot.storage.schema import (
     event,
     notification_key,
     outbox,
+    poll_cursor,
     work_timer,
 )
 from gymbot.telegram.transport import Outgoing, PermanentRefusal, TemporaryRefusal
@@ -38,6 +39,7 @@ from gymbot.telegram.transport import Outgoing, PermanentRefusal, TemporaryRefus
 LEASE_SECONDS = 30
 GLOBAL_INTERVAL = timedelta(milliseconds=40)
 CHAT_INTERVAL = timedelta(seconds=1)
+MAINTENANCE_INTERVAL = timedelta(milliseconds=250)
 
 
 class Worker:
@@ -47,6 +49,8 @@ class Worker:
         self.started = False
         self.start_lock = asyncio.Lock()
         self.send_lock = asyncio.Lock()
+        self.maintained_at = None
+        self.maintenance_due = None
         self.lifecycle = SenderLifecycle(engine, bot_id)
 
     async def start(self):
@@ -61,6 +65,7 @@ class Worker:
             now = self.clock.now()
             async with self.engine.begin() as c:
                 await mutation_guard(c)
+                await budget(c, self.bot_id, 0)
                 await recovery.fence(c, self.bot_id, now)
                 await recovery.expire(c, self.bot_id, now, epoch=self.lifecycle.epoch)
             if cold:
@@ -93,15 +98,50 @@ class Worker:
             await recovery.fence(c, self.bot_id, now)
             await recovery.expire(c, self.bot_id, now, epoch=self.lifecycle.epoch)
             await timers.scan(c, self.bot_id, now, expected_epoch=self.lifecycle.epoch)
+            deadlines = sa.union_all(
+                sa.select(work_timer.c.due_at.label("at")).where(
+                    work_timer.c.bot_id == self.bot_id,
+                    work_timer.c.delivery_epoch == self.lifecycle.epoch,
+                    work_timer.c.status == "pending",
+                ),
+                sa.select(outbox.c.lease_until.label("at")).where(
+                    outbox.c.bot_id == self.bot_id,
+                    outbox.c.delivery_epoch == self.lifecycle.epoch,
+                    outbox.c.status == "sending",
+                ),
+            ).subquery()
+            deadline = await c.scalar(sa.select(sa.func.min(deadlines.c.at)))
+        self.maintained_at = now
+        self.maintenance_due = (
+            min(now + MAINTENANCE_INTERVAL, deadline)
+            if deadline
+            else (now + MAINTENANCE_INTERVAL)
+        )
 
     async def _claim(self):
         await self.start()
-        if not await self.lifecycle.active():
+        if not self.lifecycle.alive:
             return None
         now = self.clock.now()
         async with self.engine.begin() as c:
             await mutation_guard(c)
-            common = await budget(c, self.bot_id, 0)
+            epoch = await c.scalar(
+                sa.select(poll_cursor.c.delivery_epoch).where(
+                    poll_cursor.c.bot_id == self.bot_id
+                )
+            )
+            if epoch != self.lifecycle.epoch:
+                self.lifecycle.fenced = True
+                return None
+            common = await one(
+                c,
+                sa.select(delivery_budget).where(
+                    delivery_budget.c.bot_id == self.bot_id,
+                    delivery_budget.c.chat_id == 0,
+                ),
+            )
+            if common is None:
+                common = await budget(c, self.bot_id, 0)
             if max(common["next_at"], common["paused_until"]) > now:
                 return None
             candidates = await ready_heads(c, self.bot_id, now, self.lifecycle.epoch)
@@ -147,7 +187,7 @@ class Worker:
                     continue
                 if job["status"] not in READY:
                     continue
-                bad = await invalid(c, job, ctx, now)
+                bad = await invalid(c, job, ctx, now, current_epoch=epoch)
                 if bad:
                     await settle(c, job, bad, now, "preflight")
                     settled = True
@@ -189,25 +229,6 @@ class Worker:
                         lease_until=now + timedelta(seconds=LEASE_SECONDS),
                     )
                 )
-                await c.execute(
-                    delivery_budget.update()
-                    .where(
-                        delivery_budget.c.bot_id == self.bot_id,
-                        delivery_budget.c.chat_id == 0,
-                    )
-                    .values(next_at=now + GLOBAL_INTERVAL)
-                )
-                await c.execute(
-                    delivery_budget.update()
-                    .where(
-                        delivery_budget.c.bot_id == self.bot_id,
-                        delivery_budget.c.chat_id == job["chat_id"],
-                    )
-                    .values(
-                        next_at=now + CHAT_INTERVAL,
-                        last_was_delete=job["kind"] == "delete_input",
-                    )
-                )
                 await record(c, job, now, "attempt")
                 return dict(job, lease_token=token, attempts=job["attempts"] + 1)
             return dict(skipped=True) if settled else None
@@ -215,7 +236,7 @@ class Worker:
     async def _preflight(self, claimed):
         if (
             claimed["delivery_epoch"] != self.lifecycle.epoch
-            or not await self.lifecycle.active()
+            or not self.lifecycle.alive
         ):
             return None
         now = self.clock.now()
@@ -253,7 +274,14 @@ class Worker:
         now = self.clock.now()
         async with self.engine.begin() as c:
             await mutation_guard(c)
-            await budget(c, self.bot_id, 0)
+            if pause or (
+                job["kind"] != "delete_input"
+                and (
+                    status == "retry"
+                    or (job["lease_until"] <= now and job["target_message_id"])
+                )
+            ):
+                await budget(c, self.bot_id, 0)
             if pause:
                 await c.execute(
                     delivery_budget.update()
@@ -388,34 +416,157 @@ class Worker:
     @protected(Code.DELIVERY)
     async def run_once(self):
         await self.start()
-        if not await self.lifecycle.active():
+        if not self.lifecycle.alive:
             return False
-        await self._maintain()
+        now = self.clock.now()
+        if (
+            self.maintenance_due is None
+            or now >= self.maintenance_due
+            or now < self.maintained_at
+        ):
+            await self._maintain()
         async with self.send_lock:
+            claimed = await self._claim()
+            if claimed is None:
+                return False
+            if claimed.get("skipped"):
+                return True
+            job = await self._preflight(claimed)
+            if job is None:
+                return True
+            async with self.engine.connect() as c:
+                identifier = await c.scalar(
+                    sa.select(event.c.correlation_id).where(
+                        event.c.id == job["event_id"]
+                    )
+                )
+            if identifier is None:
+                return True
             if not await self.lifecycle.acquire_send():
+                await self._return_unstarted(job, "send_gate_busy")
                 return False
             try:
-                return await self._dispatch()
+                if not await self._admit(job):
+                    return False
+                with correlated(identifier):
+                    return await self._deliver(job)
             finally:
                 await complete(self.lifecycle.release_send())
 
-    async def _dispatch(self):
-        claimed = await self._claim()
-        if claimed is None:
-            return False
-        if claimed.get("skipped"):
-            return True
-        job = await self._preflight(claimed)
-        if job is None:
-            return True
-        async with self.engine.connect() as c:
-            identifier = await c.scalar(
-                sa.select(event.c.correlation_id).where(event.c.id == job["event_id"])
+    async def _defer(self, c, job, now, until, reason):
+        await c.execute(
+            outbox.update()
+            .where(outbox.c.id == job["id"])
+            .values(
+                status="queued" if job["attempts"] <= 1 else "retry",
+                attempts=max(0, job["attempts"] - 1),
+                lease_token=None,
+                lease_until=None,
+                available_at=max(now + GLOBAL_INTERVAL, until),
             )
-        if identifier is None:
-            return True  # Профиль и событие удалены после preflight, до HTTP.
-        with correlated(identifier):
-            return await self._deliver(job)
+        )
+        await record(c, job, now, "retry", reason)
+
+    async def _return_unstarted(self, claimed, reason):
+        now = self.clock.now()
+        async with self.engine.begin() as c:
+            await mutation_guard(c)
+            common = await one(
+                c,
+                sa.select(delivery_budget).where(
+                    delivery_budget.c.bot_id == self.bot_id,
+                    delivery_budget.c.chat_id == 0,
+                ),
+            )
+            if common is None:
+                common = await budget(c, self.bot_id, 0)
+            ctx = await lock_context(c, claimed)
+            job = await one(
+                c,
+                sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
+            )
+            if (
+                job is None
+                or job["status"] != "sending"
+                or (job["lease_token"] != claimed["lease_token"])
+            ):
+                return
+            bad = await invalid(c, job, ctx, now)
+            if bad:
+                if bad == "suppressed_restore":
+                    self.lifecycle.fenced = True
+                await settle(c, job, bad, now, "unstarted_fence")
+                return
+            await self._defer(
+                c, job, now, max(common["next_at"], common["paused_until"]), reason
+            )
+
+    async def _admit(self, claimed):
+        now = self.clock.now()
+        async with self.engine.begin() as c:
+            await mutation_guard(c)
+            epoch = await c.scalar(
+                sa.select(poll_cursor.c.delivery_epoch).where(
+                    poll_cursor.c.bot_id == self.bot_id
+                )
+            )
+            if epoch != self.lifecycle.epoch:
+                self.lifecycle.fenced = True
+                return False
+            common = await budget(c, self.bot_id, 0)
+            chat = await budget(c, self.bot_id, claimed["chat_id"])
+            ctx = await lock_context(c, claimed)
+            job = await one(
+                c,
+                sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
+            )
+            if (
+                job is None
+                or job["status"] != "sending"
+                or job["lease_token"] != claimed["lease_token"]
+                or job["lease_until"] <= now
+            ):
+                return False
+            bad = await invalid(c, job, ctx, now, current_epoch=epoch)
+            if bad:
+                if bad == "suppressed_restore":
+                    self.lifecycle.fenced = True
+                await settle(c, job, bad, now, "admission_fence")
+                return False
+            until = max(
+                common["next_at"],
+                common["paused_until"],
+                chat["next_at"],
+                chat["paused_until"],
+            )
+            if until > now:
+                await self._defer(c, job, now, until, "admission_pause")
+                return False
+            await c.execute(
+                delivery_budget.update()
+                .where(
+                    delivery_budget.c.bot_id == self.bot_id,
+                    delivery_budget.c.chat_id == 0,
+                )
+                .values(next_at=now + GLOBAL_INTERVAL)
+            )
+            await c.execute(
+                delivery_budget.update()
+                .where(
+                    delivery_budget.c.bot_id == self.bot_id,
+                    delivery_budget.c.chat_id == job["chat_id"],
+                )
+                .values(
+                    next_at=now + CHAT_INTERVAL,
+                    last_was_delete=job["kind"] == "delete_input",
+                )
+            )
+            return True
+
+    async def _complete_attempt(self, job, status, message_id, delay, pause):
+        if not pause:
+            await self.lifecycle.release_send()
+        await self._finish(job, status, message_id, delay, pause=pause)
 
     async def _deliver(self, job):
         if not self.lifecycle.send_owned or not await self.lifecycle.active():
@@ -466,7 +617,9 @@ class Worker:
             delay = min(2 ** job["attempts"], 30)
         cancelled = None
         try:
-            await complete(self._finish(job, status, message_id, delay, pause=pause))
+            await complete(
+                self._complete_attempt(job, status, message_id, delay, pause)
+            )
         except asyncio.CancelledError as error:
             cancelled = error
         outcome = {

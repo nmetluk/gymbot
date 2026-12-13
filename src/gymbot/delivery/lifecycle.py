@@ -82,6 +82,14 @@ class SenderLifecycle:
             await self.connection.execute("SELECT pg_advisory_unlock(%s)", (self.key,))
         await self.connection.execute("SELECT pg_advisory_unlock(%s)", (self.gate_key,))
 
+    @property
+    def alive(self):
+        return (
+            not self.fenced
+            and self.connection is not None
+            and not self.connection.closed
+        )
+
     async def active(self):
         if self.fenced:
             return False
@@ -116,7 +124,7 @@ class SenderLifecycle:
         return not self.fenced
 
     async def acquire_send(self):
-        if not await self.active():
+        if not self.alive:
             return False
         connection = self.connection
         if connection is None or connection.closed:

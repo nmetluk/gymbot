@@ -503,3 +503,84 @@ async def test_loss_while_pool_epoch_read_pending(database, monkeypatch, disconn
         await asyncio.gather(old_task, return_exceptions=True)
         await old.close()
         await new.close()
+
+
+@pytest.mark.asyncio
+async def test_busy_or_paused_admission_refunds_unsent_attempt(database):
+    await seed(database)
+    clock = Clock()
+    wire = MemoryTransport()
+    worker = Worker(database, BOT, wire, clock)
+    try:
+        await worker.start()
+        claimed = await worker._claim()
+        prepared = await worker._preflight(claimed)
+        until = clock.now() + timedelta(seconds=60)
+        async with database.begin() as c:
+            await c.execute(
+                delivery_budget.update()
+                .where(delivery_budget.c.bot_id == BOT, delivery_budget.c.chat_id == 0)
+                .values(paused_until=until)
+            )
+        assert await worker.lifecycle.acquire_send()
+        try:
+            assert not await worker._admit(prepared)
+        finally:
+            await worker.lifecycle.release_send()
+        async with database.connect() as c:
+            job = (
+                (await c.execute(sa.select(outbox).where(outbox.c.id == claimed["id"])))
+                .mappings()
+                .one()
+            )
+        assert job["status"] == "queued" and job["attempts"] == 0
+        assert job["lease_token"] is None and job["available_at"] >= until
+        assert not wire.sent
+        clock.value = until + timedelta(seconds=1)
+        assert await worker.run_once()
+        assert wire.sent
+    finally:
+        await worker.close()
+
+
+@pytest.mark.asyncio
+async def test_normal_finish_releases_send_gate_and_global_budget(database):
+    await seed(database)
+    clock = Clock()
+    wire = MemoryTransport()
+    first, second = (
+        Worker(database, BOT, wire, clock),
+        Worker(database, BOT, wire, clock),
+    )
+    finish_entered, release_finish = asyncio.Event(), asyncio.Event()
+    finish = first._finish
+
+    async def held_finish(*args, **kwargs):
+        finish_entered.set()
+        await release_finish.wait()
+        return await finish(*args, **kwargs)
+
+    first._finish = held_finish
+    task = asyncio.create_task(first.run_once())
+    try:
+        await asyncio.wait_for(finish_entered.wait(), 4)
+        assert not first.lifecycle.send_owned
+        clock.value += timedelta(seconds=2)
+        assert await asyncio.wait_for(second.run_once(), 4)
+        assert [m.chat_id for m in wire.sent] == [1101, 1102]
+        # Ordinary finish must not wait for an unrelated budget-row lock.
+        async with database.begin() as c:
+            await c.execute(
+                sa.select(delivery_budget)
+                .where(delivery_budget.c.bot_id == BOT, delivery_budget.c.chat_id == 0)
+                .with_for_update()
+            )
+            release_finish.set()
+            assert await asyncio.wait_for(task, 4)
+    finally:
+        release_finish.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await first.close()
+        await second.close()
