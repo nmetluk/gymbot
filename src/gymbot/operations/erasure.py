@@ -36,6 +36,8 @@ class ErasureLedger:
         ).hex()
 
     def initialize(self):
+        if self.checkpoint_path.exists():
+            raise SafeError("Журнал уже инициализирован или требует восстановления.")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path, "xb") as output:
             os.chmod(self.path, 0o600)

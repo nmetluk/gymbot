@@ -22,6 +22,9 @@ def test_ledger_missing_differs_from_initialized_empty_and_truncation(tmp_path):
     ledger.path.write_bytes(b"")
     with pytest.raises(SafeError):
         ledger.records()
+    ledger.path.unlink()
+    with pytest.raises(SafeError):
+        ledger.initialize()
 
 
 def test_complete_append_recovers_checkpoint_after_interruption(tmp_path, monkeypatch):

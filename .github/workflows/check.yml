@@ -44,6 +44,10 @@ jobs:
           version: "0.11.16"
       - name: Install PostgreSQL 17 client
         run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/gymbot-pgdg.list
           sudo apt-get update
           sudo apt-get install -y postgresql-client-17
       - run: uv run --locked python scripts/check.py --integration --evidence acceptance-linux.json
