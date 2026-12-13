@@ -1,5 +1,6 @@
 """Представления каталога: settings."""
 
+from gymbot.storage.schema import program
 from gymbot.telegram.catalog_ui import Button, Screen, list_button, nav, prompt
 from gymbot.telegram.messages import EMPTY_PLAN
 
@@ -69,13 +70,15 @@ async def render(self, state):
             if state["context"].get("editor_id")
             else None
         )
-        warning = (
-            "\nНесохранённые правки этой программы будут отменены."
-            if state["operation"] == "delete_program"
-            else ""
-        )
+        if state["operation"] == "delete_program":
+            plan = await self.repo.get(program, state["context"]["program_id"])
+            label = plan["name"]
+            warning = "\nНесохранённые правки этой программы будут отменены."
+        else:
+            label = state["label"]
+            warning = ""
         return Screen(
-            f"Подтвердите действие: {state['label']}" + warning,
+            f"Подтвердите действие: {label}" + warning,
             [
                 [Button("Да, подтвердить", state["operation"], state["context"])],
                 [nav("Нет, назад", state["back"])],

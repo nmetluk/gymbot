@@ -123,7 +123,7 @@ def page_links(state, total):
 
 def format_exercise_heading(plan, entry, slot):
     label = f"Упражнение №{slot['position']}" if slot else "Новая позиция"
-    return f"Программа: {plan['name']} (№{plan['number']})\n{label}: {entry['name']}"
+    return f"Программа: {plan['name']}\n{label}: {entry['name']}"
 
 
 class Views:

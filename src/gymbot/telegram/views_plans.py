@@ -49,7 +49,7 @@ async def render(self, state):
             return Screen("\n".join(lines), navigation + [[start], [back]])
 
         lines = [
-            f"№{plan['number']}. {plan['name']}",
+            plan["name"],
             f"Упражнений: {total}. Версия {plan['version']}",
             *summaries,
         ]
@@ -82,7 +82,6 @@ async def render(self, state):
                         "view": "confirm",
                         "operation": "delete_program",
                         "context": context,
-                        "label": f"№{plan['number']}. {plan['name']}",
                         "back": dict(state),
                     },
                 )

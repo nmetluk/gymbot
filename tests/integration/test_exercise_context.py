@@ -18,7 +18,7 @@ async def screen(c):
 
 async def heading(c, plan, entry, number=None):
     text = (await screen(c)).text
-    assert f"Программа: {plan} (№" in text
+    assert f"Программа: {plan}" in text.splitlines()
     expected = f"Упражнение №{number}" if number else "Новая позиция"
     assert f"{expected}: {entry}" in text
     if number is None:
@@ -140,7 +140,7 @@ async def test_picker_remembers_selection_while_another_draft_is_resolved(
     assert await c.application.process_update(payload) == "duplicate"
     await c.update(c.callback(*save))
     assert len(await rows(c.engine, plan_slot)) == 2
-    assert "№2. Целевая" in (await screen(c)).text
+    assert (await screen(c)).text.splitlines()[0] == "Целевая"
     assert not [
         d for d in await rows(c.engine, draft_session) if d["status"] == "active"
     ]

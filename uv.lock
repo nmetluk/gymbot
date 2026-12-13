@@ -278,7 +278,7 @@ wheels = [
 
 [[package]]
 name = "gymbot"
-version = "0.7.22"
+version = "0.7.23"
 source = { editable = "." }
 dependencies = [
     { name = "aiogram" },

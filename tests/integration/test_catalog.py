@@ -471,7 +471,8 @@ async def test_common_edit_archive_order_rest_settings_and_confirmed_delete(data
     assert len(await rows(database, plan_slot)) == 1
     assert len(await rows(database, exercise)) == 2
     await client.click("Удалить программу")
-    assert "№1. План" in (await client.current())[0].text
+    confirmation, _ = await client.current()
+    assert confirmation.text.splitlines()[0] == "Подтвердите действие: План"
     await client.click("Да, подтвердить")
     assert (await rows(database, program))[0]["deleted"]
 
@@ -939,7 +940,7 @@ async def test_audit_p4_new_exercise_returns_to_target_plan_after_save(database,
         await client.click("Назад")
     await client.click("Продолжить черновик")
     await client.click("Сохранить")
-    assert "№1. Целевая" in (await client.current())[0].text
+    assert (await client.current())[0].text.splitlines()[0] == "Целевая"
     await client.button("Добавить упражнение")
     await client.button("Начать тренировку")
     assert [row["raw"] for row in await rows(database, plan_set)] == ["10"]
