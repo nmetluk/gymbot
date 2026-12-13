@@ -1,0 +1,19 @@
+# Только локальные синтетические данные, порт доступен через loopback.
+services:
+  database:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: gymbot_dev
+      POSTGRES_PASSWORD: local_synthetic_only
+      POSTGRES_DB: gymbot_dev
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - gymbot_pg17:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gymbot_dev -d gymbot_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  gymbot_pg17:
