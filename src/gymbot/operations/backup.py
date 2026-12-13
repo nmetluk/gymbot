@@ -217,6 +217,7 @@ async def restore(engine, source, key, ledger, now=None):
             "0006_reports_navigation",
             "0007_pilot",
             "0008_input_cleanup",
+            "0009_dispatch_admission",
         }:
             raise ValueError("unsupported_backup_revision")
         created = datetime.fromisoformat(info["created_at"])

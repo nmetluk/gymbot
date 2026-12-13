@@ -224,13 +224,12 @@ class Worker:
                     .where(outbox.c.id == job["id"])
                     .values(
                         status="sending",
-                        attempts=job["attempts"] + 1,
+                        dispatch_admitted=False,
                         lease_token=token,
                         lease_until=now + timedelta(seconds=LEASE_SECONDS),
                     )
                 )
-                await record(c, job, now, "attempt")
-                return dict(job, lease_token=token, attempts=job["attempts"] + 1)
+                return dict(job, lease_token=token, dispatch_admitted=False)
             return dict(skipped=True) if settled else None
 
     async def _preflight(self, claimed):
@@ -300,7 +299,7 @@ class Worker:
             current = await one(
                 c, sa.select(outbox).where(outbox.c.id == job["id"]).with_for_update()
             )
-            if current is None:
+            if current is None or not job["dispatch_admitted"]:
                 # Удаление не отменяет реальный общий Retry-After, применённый выше.
                 return
             if (
@@ -446,10 +445,11 @@ class Worker:
                 await self._return_unstarted(job, "send_gate_busy")
                 return False
             try:
-                if not await self._admit(job):
+                admitted = await self._admit(job)
+                if not admitted:
                     return False
                 with correlated(identifier):
-                    return await self._deliver(job)
+                    return await self._deliver(admitted)
             finally:
                 await complete(self.lifecycle.release_send())
 
@@ -458,14 +458,13 @@ class Worker:
             outbox.update()
             .where(outbox.c.id == job["id"])
             .values(
-                status="queued" if job["attempts"] <= 1 else "retry",
-                attempts=max(0, job["attempts"] - 1),
+                status="queued" if job["attempts"] == 0 else "retry",
+                dispatch_admitted=True,
                 lease_token=None,
                 lease_until=None,
                 available_at=max(now + GLOBAL_INTERVAL, until),
             )
         )
-        await record(c, job, now, "retry", reason)
 
     async def _return_unstarted(self, claimed, reason):
         now = self.clock.now()
@@ -487,6 +486,7 @@ class Worker:
             )
             if (
                 job is None
+                or job["dispatch_admitted"]
                 or job["status"] != "sending"
                 or (job["lease_token"] != claimed["lease_token"])
             ):
@@ -522,9 +522,9 @@ class Worker:
             )
             if (
                 job is None
+                or job["dispatch_admitted"]
                 or job["status"] != "sending"
                 or job["lease_token"] != claimed["lease_token"]
-                or job["lease_until"] <= now
             ):
                 return False
             bad = await invalid(c, job, ctx, now, current_epoch=epoch)
@@ -532,6 +532,9 @@ class Worker:
                 if bad == "suppressed_restore":
                     self.lifecycle.fenced = True
                 await settle(c, job, bad, now, "admission_fence")
+                return False
+            if job["lease_until"] <= now:
+                await self._defer(c, job, now, now, "unstarted_lease_expired")
                 return False
             until = max(
                 common["next_at"],
@@ -561,15 +564,67 @@ class Worker:
                     last_was_delete=job["kind"] == "delete_input",
                 )
             )
-            return True
+            admitted = dict(
+                claimed,
+                dispatch_admitted=True,
+                attempts=job["attempts"] + 1,
+                lease_until=now + timedelta(seconds=LEASE_SECONDS),
+            )
+            await c.execute(
+                outbox.update()
+                .where(outbox.c.id == job["id"])
+                .values(
+                    dispatch_admitted=True,
+                    attempts=admitted["attempts"],
+                    lease_until=admitted["lease_until"],
+                )
+            )
+            await record(c, admitted, now, "attempt")
+            return admitted
 
     async def _complete_attempt(self, job, status, message_id, delay, pause):
         if not pause:
             await self.lifecycle.release_send()
         await self._finish(job, status, message_id, delay, pause=pause)
 
+    async def _release_untransmitted(self, claimed):
+        """Только владелец, ещё не вызвавший transport, может вернуть свой admit."""
+        now = self.clock.now()
+        async with self.engine.begin() as c:
+            await mutation_guard(c)
+            epoch = await c.scalar(
+                sa.select(poll_cursor.c.delivery_epoch).where(
+                    poll_cursor.c.bot_id == self.bot_id
+                )
+            )
+            if epoch != self.lifecycle.epoch or epoch != claimed["delivery_epoch"]:
+                return
+            ctx = await lock_context(c, claimed)
+            job = await one(
+                c,
+                sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
+            )
+            if (
+                job is None
+                or job["status"] != "sending"
+                or job["lease_token"] != claimed["lease_token"]
+                or job["delivery_epoch"] != epoch
+            ):
+                return
+            bad = await invalid(c, job, ctx, now, current_epoch=epoch)
+            if bad:
+                await settle(c, job, bad, now, "untransmitted_fence")
+                return
+            await self._defer(c, job, now, now, "untransmitted_lease_expired")
+
     async def _deliver(self, job):
-        if not self.lifecycle.send_owned or not await self.lifecycle.active():
+        if not self.lifecycle.send_owned or not await self.lifecycle.active(
+            job=job, now=self.clock.now()
+        ):
+            return False
+        # Нет SQL-await между этой свежей проверкой и входом в transport.
+        if job["lease_until"] <= self.clock.now():
+            await complete(self._release_untransmitted(job))
             return False
         started = perf_counter()
         emit(Code.DELIVERY, Outcome.OK, phase="attempt")

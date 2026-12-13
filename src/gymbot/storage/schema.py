@@ -79,6 +79,7 @@ outbox = sa.Table(
     sa.Column("status", sa.Text, nullable=False, server_default="queued"),
     sa.Column("available_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("attempts", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("dispatch_admitted", sa.Boolean, nullable=False, server_default="true"),
     sa.Column("lease_token", UUID(as_uuid=True)),
     sa.Column("lease_until", sa.DateTime(timezone=True)),
     sa.Column("message_id", sa.BigInteger),
@@ -103,6 +104,12 @@ sa.Index(
     outbox.c.bot_id,
     outbox.c.available_at,
     postgresql_where=outbox.c.status.in_(["queued", "retry"]),
+)
+sa.Index(
+    "outbox_lease_deadline",
+    outbox.c.bot_id,
+    outbox.c.lease_until,
+    postgresql_where=outbox.c.status == "sending",
 )
 sa.Index("outbox_chat_order", outbox.c.bot_id, outbox.c.chat_id, outbox.c.id)
 

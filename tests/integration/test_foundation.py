@@ -30,6 +30,7 @@ from gymbot.telegram.transport import (
     TemporaryRefusal,
     UnknownDelivery,
 )
+from tests.integration.admission import admitted_claim
 
 pytestmark = pytest.mark.asyncio
 
@@ -200,7 +201,8 @@ async def test_expired_sending_is_uncertain_not_resent(database):
     clock = Clock()
     await Application(database, 999, clock).process_update(synthetic_update())
     worker = Worker(database, 999, MemoryTransport(), clock)
-    assert await worker._claim() is not None  # смерть после записи попытки
+    frame = await worker._claim()
+    assert await admitted_claim(worker, frame)  # HTTP мог начаться после допуска
     clock.advance(31)
     restarted_transport = MemoryTransport()
     assert await Worker(database, 999, restarted_transport, clock).run_once()

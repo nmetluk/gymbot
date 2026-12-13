@@ -584,3 +584,65 @@ async def test_normal_finish_releases_send_gate_and_global_budget(database):
         await asyncio.gather(task, return_exceptions=True)
         await first.close()
         await second.close()
+
+
+@pytest.mark.asyncio
+async def test_idle_maintenance_is_bounded_but_epoch_is_checked_each_claim(database):
+    from gymbot.operations.recovery import fence
+
+    await seed(database)
+    async with database.begin() as c:
+        await c.execute(outbox.update().values(status="cancelled"))
+    clock = Clock()
+    wire = MemoryTransport()
+    worker = Worker(database, BOT, wire, clock)
+    maintain = worker._maintain
+    count = 0
+
+    async def counted():
+        nonlocal count
+        count += 1
+        await maintain()
+
+    worker._maintain = counted
+    try:
+        assert not await worker.run_once()
+        for _ in range(5):
+            clock.value += timedelta(milliseconds=10)
+            assert not await worker.run_once()
+        assert count == 1
+        clock.value += timedelta(milliseconds=201)
+        assert not await worker.run_once()
+        assert count == 2
+        await fence(database, clock.now())
+        clock.value += timedelta(milliseconds=1)
+        assert not await worker.run_once()
+        assert worker.fenced and count == 2
+        assert not wire.sent
+    finally:
+        await worker.close()
+
+
+@pytest.mark.asyncio
+async def test_known_timer_deadline_inside_maintenance_interval_is_not_delayed(
+    database,
+):
+    from gymbot.storage.schema import plan_slot, work_timer
+    from tests.integration.test_delivery import DeliveryClient, rows
+
+    c = DeliveryClient(database)
+    try:
+        await c.build((("15", "12"),))
+        async with database.begin() as conn:
+            await conn.execute(plan_slot.update().values(rest=90))
+        await c.launch()
+        await c.press(1, "→ 1.")
+        timer = (await rows(database, work_timer))[0]
+        c.clock.value = timer["due_at"] - timedelta(milliseconds=100)
+        await c.worker._maintain()
+        assert c.worker.maintenance_due == timer["due_at"]
+        c.clock.value = timer["due_at"]
+        assert await c.worker.run_once()
+        assert (await rows(database, work_timer))[0]["status"] == "sent"
+    finally:
+        await c.worker.close()

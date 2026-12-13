@@ -18,6 +18,7 @@ from gymbot.storage.schema import (
     work_timer,
     workout,
 )
+from tests.integration.admission import admitted_claim
 from tests.integration.test_workouts import WorkoutClient, rows
 
 pytestmark = pytest.mark.asyncio
@@ -620,6 +621,7 @@ async def test_lost_edit_lease_and_late_response_repaint_latest(database):
     claimed = await old_worker._claim()
     assert claimed["kind"] == "card" and claimed["target_message_id"]
     old = await old_worker._preflight(claimed)
+    old = await admitted_claim(old_worker, old)
     c.clock.value += timedelta(seconds=31)
     restarted = Worker(database, 999, c.transport, c.clock)
     await restarted.start()
@@ -1031,6 +1033,7 @@ async def test_old_epoch_response_cannot_confirm_binding(database):
     c.clock.advance()
     claim = await c.worker._claim()
     job = await c.worker._preflight(claim)
+    job = await admitted_claim(c.worker, job)
     before = (await rows(database, card))[0]
     async with database.begin() as conn:
         await conn.execute(poll_cursor.update().values(delivery_epoch=2))
@@ -1066,6 +1069,7 @@ async def test_coalescing_keeps_full_repaint_after_late_edit(database):
     old_worker = c.worker
     claim = await old_worker._claim()
     old = await old_worker._preflight(claim)
+    old = await admitted_claim(old_worker, old)
     assert old["card_id"] and "Осталось 3" in old["text"]
     c.clock.value += timedelta(seconds=31)
     c.worker = Worker(database, 999, c.transport, c.clock)
@@ -1143,9 +1147,9 @@ async def test_later_short_429_cannot_reduce_existing_bot_pause(database):
         Worker(database, 999, MemoryTransport(), c.clock),
     )
     start = c.clock.now()
-    a = await first._claim()
+    a = await admitted_claim(first, await first._claim())
     c.clock.value += timedelta(milliseconds=40)
-    b = await second._claim()
+    b = await admitted_claim(second, await second._claim())
     assert a["chat_id"] != b["chat_id"]
     await first._finish(a, "retry", None, 30, pause=True)
     c.clock.value += timedelta(seconds=1)

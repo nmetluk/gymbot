@@ -90,7 +90,7 @@ class SenderLifecycle:
             and not self.connection.closed
         )
 
-    async def active(self):
+    async def active(self, *, job=None, now=None):
         if self.fenced:
             return False
         if self.connection is None or self.connection.closed:
@@ -109,16 +109,26 @@ class SenderLifecycle:
                 return False
             # Последний SQL-await перед transport — на самой guard-сессии,
             # после закрытия engine-транзакции. Проверяем epoch и backend вместе.
-            cursor = await connection.execute(
-                sql.SQL(
+            if job is None:
+                query = sql.SQL(
                     "SELECT pg_backend_pid(),delivery_epoch FROM {}.poll_cursor "
                     "WHERE bot_id=%s"
-                ).format(sql.Identifier(self.schema)),
-                (self.bot_id,),
-            )
+                ).format(sql.Identifier(self.schema))
+                values = (self.bot_id,)
+            else:
+                query = sql.SQL(
+                    "SELECT pg_backend_pid(),delivery_epoch, EXISTS(SELECT 1 FROM "
+                    "{}.outbox WHERE id=%s AND status='sending' AND lease_token=%s "
+                    "AND dispatch_admitted AND lease_until>%s) FROM {}.poll_cursor "
+                    "WHERE bot_id=%s"
+                ).format(sql.Identifier(self.schema), sql.Identifier(self.schema))
+                values = (job["id"], job["lease_token"], now, self.bot_id)
+            cursor = await connection.execute(query, values)
             row = await cursor.fetchone()
-            if row is None or row != (self.backend_pid, self.epoch):
+            if row is None or row[:2] != (self.backend_pid, self.epoch):
                 self.fenced = True
+            elif job is not None and not row[2]:
+                return False
         except Exception:
             self.fenced = True
         return not self.fenced

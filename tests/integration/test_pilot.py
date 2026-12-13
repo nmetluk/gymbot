@@ -289,6 +289,7 @@ async def build_user(c, user, values):
         "0006_reports_navigation",
         "0007_pilot",
         "0008_input_cleanup",
+        "0009_dispatch_admission",
     ],
 )
 async def test_real_encrypted_backup_restore_deletion_and_fencing(
@@ -776,7 +777,7 @@ async def test_real_pg_cli_encoded_password_backup_and_restore(database, tmp_pat
             try:
                 assert (await restore(operator, archive, b"B" * 32, ledger))[
                     "revision"
-                ] == "0008_input_cleanup"
+                ] == "0009_dispatch_admission"
             finally:
                 await operator.dispose()
     finally:
