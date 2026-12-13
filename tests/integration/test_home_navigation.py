@@ -54,12 +54,12 @@ def labels(message):
 
 async def home(c):
     message, identifier = await c.current()
-    assert labels(message).count("На главную") == 1
+    assert labels(message).count("🏠 На главную") == 1
     assert "Главное меню" not in labels(message)
     await c.click("На главную")
     current, current_id = await c.current()
     assert current_id == identifier
-    assert "На главную" not in labels(current)
+    assert "🏠 На главную" not in labels(current)
     assert (await rows(c.engine, dialog))[0]["state"]["view"] == "main"
 
 
@@ -91,7 +91,7 @@ async def test_nested_editor_home_preserves_draft_and_returns_to_edits(client, s
     await c.update(c.callback(token, identifier))  # устаревший строгий ключ
     await c.update(c.callback(*old_add))  # relaxed нельзя применять вне редактора
     assert (await rows(c.engine, dialog))[0]["state"]["view"] == "main"
-    assert "На главную" not in labels((await c.current())[0])
+    assert "🏠 На главную" not in labels((await c.current())[0])
     assert await rows(c.engine, draft_session) == before
     assert await rows(c.engine, plan_set) == saved == []
     await c.restart()
@@ -117,7 +117,7 @@ async def test_nested_editor_home_preserves_draft_and_returns_to_edits(client, s
 async def test_lists_settings_reports_and_pagination_keep_home_and_back(client):
     c = client
     await c.send("/start")
-    assert "На главную" not in labels((await c.current())[0])
+    assert "🏠 На главную" not in labels((await c.current())[0])
     for menu in (
         "Мои программы",
         "Мои упражнения",
@@ -127,7 +127,7 @@ async def test_lists_settings_reports_and_pagination_keep_home_and_back(client):
     ):
         await c.click(menu)
         if menu in {"Мои программы", "Мои упражнения", "Настройки"}:
-            assert "Назад" in labels((await c.current())[0])
+            assert "⬅️ Назад" in labels((await c.current())[0])
         await home(c)
     await c.new_program("Страницы")
     await c.new_exercise("Планка")
@@ -138,7 +138,7 @@ async def test_lists_settings_reports_and_pagination_keep_home_and_back(client):
     assert "→" in labels((await c.current())[0])
     await home(c)
     await c.click("Продолжить черновик")
-    assert labels((await c.current())[0]).count("На главную") == 1
+    assert labels((await c.current())[0]).count("🏠 На главную") == 1
     assert len((await rows(c.engine, draft_session))[0]["items"]) == 9
 
 
@@ -153,7 +153,7 @@ async def test_home_during_workout_preserves_timer_and_source_card_keys(client):
     tables = (workout, work_set, work_revision, work_card, work_timer)
     before = {t.name: await rows(c.engine, t) for t in tables}
     await home(c)
-    assert "Продолжить тренировку" in labels((await c.current())[0])
+    assert "▶️ Продолжить тренировку" in labels((await c.current())[0])
     for table in tables:
         assert await rows(c.engine, table) == before[table.name]
     assert (await c.position(1))[1] == original_a[1]
@@ -162,7 +162,7 @@ async def test_home_during_workout_preserves_timer_and_source_card_keys(client):
     assert sum(s["status"] == "done" for s in await rows(c.engine, work_set)) == 2
     await c.send("/start")
     await c.click("Продолжить тренировку")
-    assert "На главную" in labels((await c.current())[0])
+    assert "🏠 На главную" in labels((await c.current())[0])
     assert (await rows(c.engine, workout))[0]["status"] == "active"
 
 
@@ -186,11 +186,11 @@ async def test_preexisting_keyboard_gets_home_on_next_action_without_new_send(
     await c.send("30сек")
     old_id = (await c.current())[1]
     old_key = await c.button("Своё значение")
-    assert "На главную" not in labels((await c.current())[0])
+    assert "🏠 На главную" not in labels((await c.current())[0])
     sends = c.api.methods.count("sendMessage") if c.api else None
     monkeypatch.setattr(Catalogue, "render", original)
     await c.update(c.callback(*old_key))
-    assert labels((await c.current())[0]).count("На главную") == 1
+    assert labels((await c.current())[0]).count("🏠 На главную") == 1
     await home(c)
     assert (await c.current())[1] == old_id
     assert (await rows(c.engine, card))[0]["message_id"] == old_id
@@ -225,7 +225,7 @@ async def test_named_item_and_home_are_distinct_and_logged_by_destination(
         await c.send("История тренировок")
         await c.click("Фильтр программы")
     current_labels = labels((await c.current())[0])
-    assert current_labels.count("На главную") == 1
+    assert current_labels.count("🏠 На главную") == 1
     assert "Открыть: На главную" in current_labels
     payload = c.callback(*await c.button("Открыть: На главную"))
     await c.update(payload)

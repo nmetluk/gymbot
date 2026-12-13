@@ -11,7 +11,7 @@ from gymbot.reports.metrics import (
 )
 from gymbot.reports.presentation import achievement_text, date
 from gymbot.reports.ui import ScreenTools, link
-from gymbot.telegram.catalog_ui import Screen, home_link, nav
+from gymbot.telegram.catalog_ui import Screen, entity_link, home_link, nav
 
 
 class StatisticsViews(ScreenTools):
@@ -115,7 +115,11 @@ class StatisticsViews(ScreenTools):
             choices = sorted(exercises.items(), key=lambda e: (e[1], e[0]))
             page = s.get("page", 0)
             rows = [
-                [nav(name, dict(s, step="exercise", exercise_id=identifier, page=0))]
+                [
+                    entity_link(
+                        name, dict(s, step="exercise", exercise_id=identifier, page=0)
+                    )
+                ]
                 for identifier, name in choices[page * 8 : page * 8 + 8]
             ]
             if page:

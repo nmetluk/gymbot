@@ -322,8 +322,8 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
             for text, label in (
                 ("/train", None),
                 (None, "№1. Нагрузка"),
-                (None, "Начать тренировку"),
-                (None, "Все сразу"),
+                (None, "🏋️ Начать тренировку"),
+                (None, "🔀 Все сразу"),
             ):
                 for i in range(users):
                     enqueue(10001 + i, text, label)

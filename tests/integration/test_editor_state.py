@@ -17,7 +17,7 @@ async def buttons(c):
 async def existing(c):
     await c.new_program("Утро")
     await c.new_exercise("Жим")
-    assert "Сохранить" not in await buttons(c)
+    assert "💾 Сохранить" not in await buttons(c)
     await c.add_save(("15", "10"))
     await c.click("1. Жим")
     await c.click("Редактировать подходы")
@@ -28,19 +28,19 @@ async def test_clean_editor_revert_and_save(client):
     await existing(c)
     before = await rows(c.engine, plan_set)
     version = (await rows(c.engine, program))[0]["version"]
-    assert "Сохранить" not in await buttons(c)
+    assert "💾 Сохранить" not in await buttons(c)
     fast = await c.button("12")
     await c.click("12")
     await c.click("Убрать последний")
-    assert "Сохранить" not in await buttons(c)
+    assert "💾 Сохранить" not in await buttons(c)
     await c.click("На главную")
-    assert "Продолжить черновик" not in await buttons(c)
+    assert "▶️ Продолжить черновик" not in await buttons(c)
     await c.click("Мои программы")
     await c.click("№1.")
     await c.click("1. Жим")
     await c.click("Редактировать подходы")
     await c.update(c.callback(*fast))
-    assert "Сохранить" not in await buttons(c)
+    assert "💾 Сохранить" not in await buttons(c)
     assert await rows(c.engine, plan_set) == before
     assert (await rows(c.engine, program))[0]["version"] == version
     await c.click("Изменить подход")
@@ -53,7 +53,7 @@ async def test_clean_editor_revert_and_save(client):
     await c.click("Сохранить")
     assert "2. 8" in (await c.current())[0].text
     await c.click("На главную")
-    assert "Продолжить черновик" not in await buttons(c)
+    assert "▶️ Продолжить черновик" not in await buttons(c)
 
 
 async def test_existing_reorder_does_not_conflict(client):
@@ -79,9 +79,9 @@ async def test_empty_new_and_empty_modified_position(client):
     c = client
     await c.new_program("Утро")
     await c.new_exercise("Жим")
-    assert "Сохранить" not in await buttons(c)
+    assert "💾 Сохранить" not in await buttons(c)
     await c.click("Назад")
-    assert "Продолжить черновик" not in await buttons(c)
+    assert "▶️ Продолжить черновик" not in await buttons(c)
     await c.click("Добавить упражнение")
     await c.click("Выбрать из моих упражнений")
     await c.click("№1.")
@@ -89,7 +89,7 @@ async def test_empty_new_and_empty_modified_position(client):
     await c.click("1. Жим")
     await c.click("Редактировать подходы")
     await c.click("Убрать последний")
-    assert "Сохранить" not in await buttons(c)
+    assert "💾 Сохранить" not in await buttons(c)
     await c.click("На главную")
     await c.click("Продолжить черновик")
     assert (await active(c))["items"] == []
@@ -116,7 +116,7 @@ async def test_shared_exercise_picker_and_dirty_other_slot(client):
     await c.click("№1 · позиция 2")
     await c.click("Редактировать подходы")
     assert "Упражнение №1: Жим" in (await c.current())[0].text
-    assert "Продолжить черновик" in await buttons(c)
+    assert "▶️ Продолжить черновик" in await buttons(c)
     assert (await active(c))["items"] == first["items"]
     await c.click("Отменить правки")
     await c.click("Да, подтвердить")
@@ -177,7 +177,7 @@ async def test_conflict_requires_current_confirmation_on_original_position(
     assert [str(s["id"]) for s in sets] == [i["id"] for i in d["items"]]
     assert "3. 5" in (await c.current())[0].text
     await c.click("На главную")
-    assert "Продолжить черновик" not in await buttons(c)
+    assert "▶️ Продолжить черновик" not in await buttons(c)
 
 
 async def test_keyboard_only_edit_keeps_actions_and_equal_sets_have_identity(client):
@@ -191,23 +191,23 @@ async def test_keyboard_only_edit_keeps_actions_and_equal_sets_have_identity(cli
     await c.click("Изменить подход")
     await c.send("1")
     assert {
-        "Заменить",
-        "Копировать",
-        "Вставить до",
-        "Вставить после",
-        "Переместить",
-        "Удалить",
+        "✏️ Заменить",
+        "📋 Копировать",
+        "➕ Вставить до",
+        "➕ Вставить после",
+        "↕️ Переместить",
+        "🗑️ Удалить",
     } <= set(await buttons(c))
     await c.click("Переместить")
     await c.send("2")
     assert (await c.current())[0].text == original.text
     assert (await c.current())[1] == mid
-    assert "Сохранить" in await buttons(c)
+    assert "💾 Сохранить" in await buttons(c)
     await c.click("Изменить подход")
     await c.send("2")
     await c.click("Переместить")
     await c.send("1")
-    assert "Сохранить" not in await buttons(c)
+    assert "💾 Сохранить" not in await buttons(c)
     # Отказ ввода повторён: текст тот же, строгие кнопки обновляются через markup.
     await c.send("\u2800")
     previous_key = await c.button("Изменить подход")
@@ -225,4 +225,4 @@ async def test_keyboard_only_edit_keeps_actions_and_equal_sets_have_identity(cli
     await c.send("1")
     await c.click("Заменить")
     await c.send("10")
-    assert "Сохранить" not in await buttons(c)
+    assert "💾 Сохранить" not in await buttons(c)

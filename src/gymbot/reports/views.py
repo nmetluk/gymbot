@@ -16,7 +16,7 @@ from gymbot.reports.presentation import (
 from gymbot.reports.statistics import StatisticsViews
 from gymbot.reports.ui import ScreenTools, action, link, state
 from gymbot.storage.schema import workout
-from gymbot.telegram.catalog_ui import Button, Screen, home_link, nav
+from gymbot.telegram.catalog_ui import Button, Screen, entity_link, home_link, nav
 from gymbot.workouts.repository import uid
 
 
@@ -107,7 +107,7 @@ class ReportViews(ScreenTools):
             ).all()
             rows = [
                 [
-                    nav(
+                    entity_link(
                         name,
                         dict(
                             s["back"],

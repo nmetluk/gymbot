@@ -23,6 +23,7 @@ from gymbot.storage.schema import (
     workout,
     workout_queue,
 )
+from tests.integration.buttons import select_button
 from tests.integration.test_catalog import Client, rows
 
 pytestmark = pytest.mark.asyncio
@@ -53,11 +54,7 @@ class WorkoutClient(Client):
 
     async def position_button(self, number, label, user=101):
         message, identifier = await self.position(number, user)
-        buttons = [b for row in message.keyboard["inline_keyboard"] for b in row]
-        exact = [b for b in buttons if b["text"] == label]
-        matches = exact or [b for b in buttons if b["text"].startswith(label)]
-        assert len(matches) == 1, (label, buttons, message.text)
-        return matches[0]["callback_data"], identifier
+        return select_button(message, label)["callback_data"], identifier
 
     async def press(self, number, label, user=101):
         token, identifier = await self.position_button(number, label, user)
