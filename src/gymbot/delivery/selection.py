@@ -59,14 +59,7 @@ async def ready_heads(c, bot_id, now, epoch):
     # Обновление рабочей кнопки не должно ждать всех кадров хаба: иначе при
     # допустимых 10 зачётах/с вспомогательная выдача задерживает следующий зачёт.
     urgency = sa.case(
-        (
-            sa.and_(
-                known.is_not(None),
-                outbox.c.work_card_id.is_(None),
-                outbox.c.available_at <= now - timedelta(seconds=30),
-            ),
-            0,
-        ),
+        (outbox.c.available_at <= now - timedelta(seconds=30), 0),
         (sa.and_(outbox.c.work_card_id.is_not(None), known.is_not(None)), 1),
         (known.is_not(None), 2),
         else_=3,
@@ -83,6 +76,7 @@ async def ready_heads(c, bot_id, now, epoch):
                 partition_by=outbox.c.chat_id,
                 order_by=(
                     urgency,
+                    outbox.c.available_at,
                     sa.case((known.is_not(None), 0), else_=1),
                     outbox.c.id,
                 ),

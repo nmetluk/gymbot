@@ -910,3 +910,54 @@ async def test_chat_fairness_with_100_continuous_known_edits(database):
         assert 1 <= step <= 100
     finally:
         await worker.close()
+
+
+async def test_fifo_new_heads_age_while_known_edits_continue(database):
+    from datetime import timedelta
+
+    from gymbot.delivery.worker import Worker
+    from gymbot.telegram.transport import MemoryTransport
+
+    c = DeliveryClient(database)
+    c.autoflush = False
+    await c.send("/start")
+    original = (await rows(database, event))[0]
+    now = c.clock.now()
+    base = dict(event_id=original["id"], bot_id=999, delivery_epoch=1, chat_id=101)
+    async with database.begin() as conn:
+        await conn.execute(outbox.update().values(status="cancelled"))
+        for number in (1, 2):
+            await conn.execute(
+                outbox.insert().values(
+                    **base,
+                    available_at=now,
+                    semantic_key=f"aged-new:{number}",
+                    text=f"Новый {number}",
+                )
+            )
+    transport = MemoryTransport()
+    worker = Worker(database, 999, transport, c.clock)
+    observed = []
+    try:
+        for step in range(90):
+            async with database.begin() as conn:
+                await conn.execute(
+                    outbox.insert().values(
+                        **base,
+                        available_at=c.clock.now(),
+                        semantic_key=f"aged-edit:{step}",
+                        target_message_id=41,
+                        text="Быстрая правка",
+                    )
+                )
+            assert await worker.run_once()
+            if transport.sent[-1].text.startswith("Новый"):
+                observed.append((step, transport.sent[-1].text))
+            elif step < 30:
+                assert transport.sent[-1].text == "Быстрая правка"
+            if len(observed) == 2:
+                break
+            c.clock.value += timedelta(seconds=1)
+        assert observed == [(30, "Новый 1"), (31, "Новый 2")]
+    finally:
+        await worker.close()

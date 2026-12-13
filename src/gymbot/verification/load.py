@@ -378,7 +378,9 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
                     offered_count += 1
                 if mode == "retry" and index % 100 == 0:
                     sequence += 1
-                    transport.updates.append(dict(payload, update_id=sequence))
+                    transport.updates.append(
+                        callback(sequence, user, *visible[user, position])
+                    )
                     transport.offered[sequence] = perf_counter()
                     offered_count += 1
             await asyncio.sleep(max(0, start + seconds - perf_counter()))
