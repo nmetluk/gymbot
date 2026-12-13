@@ -153,6 +153,7 @@ class Workouts:
                     if source["rest"] is None
                     else source["rest"],
                     origin="plan",
+                    source_rest=source["rest"],
                 )
             )
             await self.c.execute(

@@ -326,6 +326,7 @@ work_slot = sa.Table(
     sa.Column("name", sa.Text, nullable=False),
     sa.Column("description", sa.Text, nullable=False),
     sa.Column("rest", sa.Integer, nullable=False),
+    sa.Column("source_rest", sa.Integer),  # None=inherit, 0=off, >0=custom
     sa.Column("origin", sa.Text, nullable=False),
     sa.Column("deferred", sa.Boolean, nullable=False, server_default="false"),
     sa.Column("next_no", sa.Integer, nullable=False, server_default="1"),
@@ -531,5 +532,11 @@ work_revision.append_constraint(
 event.append_constraint(
     sa.CheckConstraint(
         "(workout_id IS NULL) = (workout_seq IS NULL)", name="event_workout_pair"
+    )
+)
+
+work_slot.append_constraint(
+    sa.CheckConstraint(
+        "source_rest IS NULL OR source_rest BETWEEN 0 AND 3600", name="work_source_rest"
     )
 )

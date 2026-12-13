@@ -9,6 +9,7 @@ from gymbot.storage.schema import (
     plan_set,
     plan_slot,
     program,
+    work_card,
     work_set,
     work_slot,
 )
@@ -84,11 +85,21 @@ class WorkoutDialogue:
         return screen
 
     async def execute(self, action, data, text):
-        if text in ("/resume", "Продолжить"):
+        accepts_text = self.state.get("view") == "workout" and self.state.get(
+            "step"
+        ) in {
+            "fact_input",
+            "add_custom",
+            "extra_name",
+            "extra_description",
+            "extra_sets",
+            "copy_input",
+        }
+        if text == "/resume" or (text == "Продолжить" and not accepts_text):
             action = "w_resume"
         elif text == "/result":
             action = "w_result"
-        elif text in ("/train", "Начать тренировку"):
+        elif text == "/train" or (text == "Начать тренировку" and not accepts_text):
             active = await self.repo.active()
             if not active:
                 return None
@@ -101,7 +112,17 @@ class WorkoutDialogue:
             and self.state.get("view") == "workout"
             and not text.startswith("/")
         ):
-            return await self.input(text)
+            if accepts_text:
+                return await self.input(text)
+            if text in {
+                "Мои программы",
+                "Мои упражнения",
+                "Настройки",
+                "История тренировок",
+                "Моя статистика",
+            }:
+                return None
+            raise CatalogError("Выберите действие кнопкой. Для меню отправьте /start.")
         if not action or not action.startswith("w_"):
             return None
         operation = action.removeprefix("w_")
@@ -194,7 +215,12 @@ class WorkoutDialogue:
             if operation == "apply":
                 result = await transfer.apply(self.repo, work, selected)
                 if result is False:
-                    self.view("conflict", workout_id=str(work["id"]), selected=selected)
+                    self.view(
+                        "conflict",
+                        workout_id=str(work["id"]),
+                        selected=selected,
+                        reason=self.repo.transfer_conflict,
+                    )
                 else:
                     self.view(
                         "transferred",
@@ -211,6 +237,23 @@ class WorkoutDialogue:
                     page=data.get("page", 0),
                 )
             return "workout.transfer"
+        if operation in ("card_page", "full_text"):
+            if slot is None:
+                raise CatalogError("Выберите позицию тренировки.")
+            if operation == "card_page":
+                self.repo.dirty.add(slot["id"])
+                self.card_pages[slot["id"]] = data["page"]
+                self.view("hub", workout_id=str(work["id"]))
+            else:
+                self.view(
+                    "full_text",
+                    workout_id=str(work["id"]),
+                    slot_id=str(slot["id"]),
+                    expected_slot=slot["version"],
+                    content=await cards.full_text(self.repo, work, slot),
+                    page=data.get("page", 0),
+                )
+            return "workout.view"
         if work["status"] != "active":
             raise CatalogError("Тренировка уже закрыта.")
         if operation == "interrupt_prompt":
@@ -273,23 +316,6 @@ class WorkoutDialogue:
                 await self.repo.add_set(
                     work, slot, items[-1]["actual_raw"] or items[-1]["plan_raw"]
                 )
-            elif operation == "card_page":
-                self.repo.dirty.add(slot["id"])
-                self.card_pages[slot["id"]] = data["page"]
-            elif operation == "full_text":
-                content = []
-                for item in await self.repo.sets(slot["id"]):
-                    content.append(
-                        f"{item['position']}. {item['actual_raw'] or item['plan_raw']} "
-                        f"({item['status']})"
-                    )
-                self.view(
-                    "full_text",
-                    **context,
-                    content="\n".join(content),
-                    page=data.get("page", 0),
-                )
-                return "workout.view"
             elif operation in (
                 "actions",
                 "add_prompt",
@@ -385,7 +411,16 @@ class WorkoutDialogue:
                 work_slot.c.id == next(iter(self.repo.dirty))
             )
         )
-        await self.repo.get(work_id)
+        work = await self.repo.get(work_id)
+        shown = set(
+            (
+                await self.repo.c.execute(
+                    sa.select(work_card.c.slot_id).where(
+                        work_card.c.slot_id.in_(self.repo.dirty)
+                    )
+                )
+            ).scalars()
+        )
         slots = (
             (
                 await self.repo.c.execute(
@@ -402,6 +437,12 @@ class WorkoutDialogue:
         )
         for slot in slots:
             identifier = slot["id"]
+            if (
+                work["mode"] == "sequential"
+                and identifier != work["current_slot_id"]
+                and identifier not in shown
+            ):
+                continue
             if identifier in self.repo.dirty:
                 panels.append(
                     await cards.prepare(

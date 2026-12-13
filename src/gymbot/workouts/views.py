@@ -15,6 +15,12 @@ def button(label, operation, **payload):
     return Button(label, "w_" + operation, payload)
 
 
+def rest_label(source, resolved):
+    if source is None:
+        return f"По умолчанию ({resolved} с)"
+    return "Отключён" if source == 0 else f"{source} с"
+
+
 class WorkoutViews:
     def __init__(self, repo, state):
         self.repo, self.state = repo, state
@@ -82,10 +88,17 @@ class WorkoutViews:
                 )
             if s.get("previous_workout"):
                 previous = await self.repo.get(s["previous_workout"])
-                lines.append(f"Было: версия {previous['program_version']}")
+                lines.append(
+                    f"Было: версия {previous['program_version']}. "
+                    f"Программа: {previous['program_name']}"
+                )
                 for slot in await self.repo.slots(previous):
                     if slot["origin"] == "plan":
                         items = await self.repo.sets(slot["id"])
+                        lines.append(f"Описание: {slot['description']}")
+                        lines.append(
+                            "Отдых: " + rest_label(slot["source_rest"], slot["rest"])
+                        )
                         lines.append(
                             f"{slot['position']}. {slot['name']}: "
                             + " / ".join(
@@ -97,6 +110,16 @@ class WorkoutViews:
                 lines.append(f"Сейчас: версия {plan['version']}")
             for slot in await self.repo.catalog.slots(plan["id"]):
                 entry = await self.repo.catalog.get(exercise, slot["exercise_id"])
+                lines.append(f"Описание: {entry['description']}")
+                lines.append(
+                    "Отдых: "
+                    + rest_label(
+                        slot["rest"],
+                        self.repo.owner["rest_seconds"]
+                        if slot["rest"] is None
+                        else slot["rest"],
+                    )
+                )
                 lines.append(
                     f"{slot['position']}. {entry['name']}: "
                     + " / ".join(
@@ -234,6 +257,11 @@ class WorkoutViews:
                 f"{work['program_name']} — {MODES[work['mode']]}\n"
                 f"Тренировка идёт. Осталось {work['pending_count']} подходов.\n"
                 + (
+                    "Хотите добавить ещё? Нажмите + до последней отметки\n"
+                    if work["pending_count"] == 1
+                    else ""
+                )
+                + (
                     "Остались отложенные упражнения. Выберите возврат."
                     if work["mode"] == "sequential" and work["current_slot_id"] is None
                     else "Карточки упражнений — в отдельных сообщениях."
@@ -244,8 +272,15 @@ class WorkoutViews:
             selected = s.get("selected", [])
             if step == "conflict":
                 return Screen(
-                    "Версия программы изменилась. Исходный план не будет перезаписан. "
-                    "Сохранить отдельную программу?",
+                    (
+                        "У программы открыт несохранённый черновик. "
+                        "Сохраните отдельную программу, "
+                        "чтобы оставить черновик доступным."
+                        if s.get("reason") == "draft"
+                        else "Версия программы изменилась. "
+                        "Исходный план не будет перезаписан. "
+                        "Сохранить отдельную программу?"
+                    ),
                     [
                         [
                             button(

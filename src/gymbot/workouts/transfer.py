@@ -5,7 +5,13 @@ from uuid import uuid4
 import sqlalchemy as sa
 
 from gymbot.catalog.repository import CatalogError
-from gymbot.storage.schema import plan_set, plan_slot, program, work_transfer
+from gymbot.storage.schema import (
+    draft_session,
+    plan_set,
+    plan_slot,
+    program,
+    work_transfer,
+)
 
 
 async def differences(repo, work):
@@ -73,7 +79,15 @@ async def apply(repo, work, selected, copy_name=None):
     conflict = (
         plan is None or plan["deleted"] or plan["version"] != work["program_version"]
     )
-    if conflict and copy_name is None:
+    draft_open = await repo.c.scalar(
+        sa.select(draft_session.c.id).where(
+            draft_session.c.owner_id == repo.owner["id"],
+            draft_session.c.program_id == work["program_id"],
+            draft_session.c.status == "active",
+        )
+    )
+    if (conflict or draft_open) and copy_name is None:
+        repo.transfer_conflict = "draft" if draft_open else "version"
         return False
     if copy_name is not None:
         target = await repo.catalog.create(program, copy_name)
@@ -109,7 +123,7 @@ async def apply(repo, work, selected, copy_name=None):
                     program_id=target["id"],
                     exercise_id=slot["exercise_id"],
                     position=position,
-                    rest=slot["rest"],
+                    rest=slot["source_rest"],
                 )
             )
             await repo.c.execute(
@@ -145,7 +159,7 @@ async def apply(repo, work, selected, copy_name=None):
                         program_id=plan["id"],
                         exercise_id=slot["exercise_id"],
                         position=(maximum or 0) + 1,
-                        rest=slot["rest"],
+                        rest=slot["source_rest"],
                     )
                 )
                 await repo.c.execute(

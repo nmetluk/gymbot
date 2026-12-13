@@ -194,7 +194,7 @@ async def screen(repo, work, slot, page=None):
         )
         if slot["deferred"]:
             rows.append([Button("Вернуться", "w_return")])
-        if work["pending_count"] == 1:
+        if work["pending_count"] == 1 and playable and await repo.next_set(slot):
             lines.append("Хотите добавить ещё? Нажмите + до последней отметки")
     rows.append([Button("К тренировке", "w_hub")])
     # Длинный текст доступен страницами; курсор зачёта от страницы не зависит.
@@ -202,6 +202,23 @@ async def screen(repo, work, slot, page=None):
     if len(content) > 1:
         rows.append([Button(f"Весь текст ({len(content)} стр.)", "w_full_text")])
     return Screen(content[0], rows)
+
+
+async def full_text(repo, work, slot):
+    items = await repo.sets(slot["id"])
+    statuses = {"waiting": "Ожидает", "done": "Выполнен", "skipped": "Пропуск"}
+    lines = [
+        slot["name"],
+        slot["description"],
+        f"Упражнение {slot['position']}. Версия позиции {slot['version']}.",
+    ]
+    for item in items:
+        lines.append(
+            f"{item['position']}. {item['actual_raw'] or item['plan_raw']} — "
+            + statuses[item["status"]]
+            + (" (Дополнительный)" if item["origin"] == "extra" else "")
+        )
+    return "\n".join(lines)
 
 
 async def prepare(repo, slot_id, *, replace=False, page=None):

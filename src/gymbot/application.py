@@ -262,7 +262,12 @@ class Application:
                                         event_context[prefix + "_step"] = state["step"]
                                         for field in ("workout_id", "slot_id"):
                                             if state.get(field):
-                                                event_context[field] = state[field]
+                                                event_context[prefix + "_" + field] = (
+                                                    state[field]
+                                                )
+                                                event_context.setdefault(
+                                                    field, state[field]
+                                                )
                                 context_field = {
                                     "program": "program_id",
                                     "slot": "slot_id",

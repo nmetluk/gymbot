@@ -79,6 +79,7 @@ def upgrade():
         sa.Column("name", sa.Text(), nullable=False),
         sa.Column("description", sa.Text(), nullable=False),
         sa.Column("rest", sa.Integer(), nullable=False),
+        sa.Column("source_rest", sa.Integer(), nullable=True),
         sa.Column("origin", sa.Text(), nullable=False),
         sa.Column("deferred", sa.Boolean(), server_default="false", nullable=False),
         sa.Column("next_no", sa.Integer(), server_default="1", nullable=False),
@@ -294,6 +295,11 @@ def upgrade():
     )
     op.create_check_constraint(
         "event_workout_pair", "event", "(workout_id IS NULL) = (workout_seq IS NULL)"
+    )
+    op.create_check_constraint(
+        "work_source_rest",
+        "work_slot",
+        "source_rest IS NULL OR source_rest BETWEEN 0 AND 3600",
     )
 
 
