@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from gymbot.clock import SystemClock
 from gymbot.safety import Code, Outcome, emit, protected
 from gymbot.storage.events import write_event
-from gymbot.storage.schema import card, event, outbox, poll_cursor
+from gymbot.storage.schema import card, event, outbox, poll_cursor, work_card
 from gymbot.telegram.transport import Outgoing, PermanentRefusal, TemporaryRefusal
 
 
@@ -107,18 +107,30 @@ class Worker:
             if job is None:
                 return None
             bound_message_id = None
-            if job["card_id"]:
+            if job["card_id"] or job["work_card_id"]:
+                panel_table = work_card if job["work_card_id"] else card
+                panel_id = job["work_card_id"] or job["card_id"]
                 panel = (
                     (
                         await connection.execute(
-                            sa.select(card)
-                            .where(card.c.id == job["card_id"])
+                            sa.select(panel_table)
+                            .where(panel_table.c.id == panel_id)
                             .with_for_update()
                         )
                     )
                     .mappings()
                     .one()
                 )
+                if (
+                    job["work_card_id"]
+                    and panel["generation"] != job["card_generation"]
+                ):
+                    await connection.execute(
+                        outbox.update()
+                        .where(outbox.c.id == job["id"])
+                        .values(status="failed")
+                    )
+                    return dict(skipped=True)
                 bound_message_id = panel["message_id"]
             token = uuid4()
             await connection.execute(
@@ -144,6 +156,8 @@ class Worker:
         job = await self._claim()
         if job is None:
             return False
+        if job.get("skipped"):
+            return True
         message_id, delay = None, 1
         try:
             message_id = await asyncio.wait_for(
@@ -154,6 +168,7 @@ class Worker:
                         job["menu"],
                         job["keyboard"],
                         job["bound_message_id"],
+                        job["entities"],
                     )
                 ),
                 timeout=10,
@@ -205,13 +220,15 @@ class Worker:
                     available_at=now + timedelta(seconds=delay),
                 )
             )
-            if status == "sent" and job["card_id"]:
+            if status == "sent" and (job["card_id"] or job["work_card_id"]):
+                panel_table = work_card if job["work_card_id"] else card
+                panel_id = job["work_card_id"] or job["card_id"]
                 await connection.execute(
-                    card.update()
+                    panel_table.update()
                     .where(
-                        card.c.id == job["card_id"],
-                        card.c.generation == job["card_generation"],
-                        card.c.message_id.is_(None),
+                        panel_table.c.id == panel_id,
+                        panel_table.c.generation == job["card_generation"],
+                        panel_table.c.message_id.is_(None),
                     )
                     .values(message_id=message_id)
                 )

@@ -18,7 +18,7 @@
 | F, ввод подходов | [GYM-001](GYM-001-domain-input.md) | accepted · [приёмка](../docs/audits/2026-12-13-GYM-001.md) |
 | F, сквозной запуск | [GYM-002](GYM-002-foundation.md) | accepted · [аудит](../docs/audits/2026-12-13-foundation.md) |
 | P, планы и редактор | [GYM-003](GYM-003-plans.md) | accepted · [аудит](../docs/audits/2026-12-13-plans.md) |
-| W, проведение тренировки | [GYM-004](GYM-004-workouts.md) | ready |
+| W, проведение тренировки | [GYM-004](GYM-004-workouts.md) | review_requested · [реализация](../docs/sessions/2026-12-13-GYM-004-workouts.md) |
 | T, доставка и таймер | [GYM-005](GYM-005-delivery.md) | После W |
 | R, история и отчёты | [GYM-006](GYM-006-reports.md) | После W/T |
 | X, приёмка перед пилотом | [GYM-007](GYM-007-pilot.md) | После R |

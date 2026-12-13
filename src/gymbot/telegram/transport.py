@@ -18,7 +18,12 @@ from aiogram.exceptions import (
     TelegramServerError,
     TelegramUnauthorizedError,
 )
-from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    MessageEntity,
+    ReplyKeyboardMarkup,
+)
 
 from gymbot.safety import SafeError
 
@@ -46,6 +51,7 @@ class Outgoing:
     menu: bool = False
     keyboard: dict | None = None
     message_id: int | None = None
+    entities: list[dict] | None = None
 
 
 class Transport(Protocol):
@@ -138,6 +144,9 @@ class TelegramTransport:
                     chat_id=message.chat_id,
                     message_id=message.message_id,
                     text=message.text,
+                    entities=[MessageEntity.model_validate(e) for e in message.entities]
+                    if message.entities
+                    else None,
                     reply_markup=markup,
                     request_timeout=10,
                 )
@@ -145,6 +154,9 @@ class TelegramTransport:
                 result = await self.bot.send_message(
                     chat_id=message.chat_id,
                     text=message.text,
+                    entities=[MessageEntity.model_validate(e) for e in message.entities]
+                    if message.entities
+                    else None,
                     reply_markup=markup,
                     request_timeout=10,
                 )

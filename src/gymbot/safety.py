@@ -36,7 +36,7 @@ def emit(code: Code, outcome: Outcome) -> None:
         json.dumps(
             {
                 "schema_version": 1,
-                "service_version": "0.3.0",
+                "service_version": "0.4.0",
                 "timestamp": datetime.now(UTC).isoformat(timespec="milliseconds"),
                 "severity": "ERROR" if outcome == Outcome.ERROR else "INFO",
                 "code": code.value,

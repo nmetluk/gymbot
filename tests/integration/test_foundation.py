@@ -390,50 +390,44 @@ async def test_demo_cannot_consume_working_outbox(database, monkeypatch, fail_de
     )
     tables = (account, dialog, event, outbox, processed_update, poll_cursor)
     before = {table.name: await rows(database, table) for table in tables}
+    from uuid import uuid4
+
+    from gymbot.storage.migrate import upgrade as original_upgrade
+
+    demo_id = uuid4()
+    demo_schema = "gymbot_demo_" + demo_id.hex
+    monkeypatch.setattr("gymbot.__main__.uuid4", lambda: demo_id)
+    observed = []
+
+    async def observe_upgrade(isolated):
+        async with isolated.connect() as connection:
+            current = await connection.scalar(sa.text("SELECT current_schema()"))
+        observed.append(current)
+        if fail_demo:
+            raise RuntimeError("synthetic_demo_failure")
+        await original_upgrade(isolated)
+
+    monkeypatch.setattr("gymbot.__main__.upgrade", observe_upgrade)
     async with database.connect() as connection:
         schema = await connection.scalar(sa.text("SELECT current_schema()"))
-        schemas_before = (
-            (
-                await connection.execute(
-                    sa.text(
-                        "SELECT schema_name FROM information_schema.schemata "
-                        "ORDER BY schema_name"
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
     url = database.url.update_query_dict({"options": f"-csearch_path={schema}"})
     monkeypatch.setenv("GYMBOT_DATABASE_URL", url.render_as_string(hide_password=False))
     monkeypatch.setenv("GYMBOT_BOT_ID", "888")
     if fail_demo:
-
-        async def fail(*args, **kwargs):
-            raise RuntimeError("synthetic_demo_failure")
-
-        monkeypatch.setattr("gymbot.__main__.upgrade", fail)
         with pytest.raises(SafeError):
             await execute("demo")
     else:
         await execute("demo")
+    assert observed == [demo_schema]
     for table in tables:
         assert await rows(database, table) == before[table.name]
     assert (await rows(database, outbox))[0]["status"] == "queued"
     async with database.connect() as connection:
-        schemas_after = (
-            (
-                await connection.execute(
-                    sa.text(
-                        "SELECT schema_name FROM information_schema.schemata "
-                        "ORDER BY schema_name"
-                    )
-                )
-            )
-            .scalars()
-            .all()
+        remains = await connection.scalar(
+            sa.text("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname=:schema)"),
+            {"schema": demo_schema},
         )
-    assert schemas_after == schemas_before
+    assert not remains
 
 
 @pytest.mark.parametrize("first_command", ["/start", "/train"])
