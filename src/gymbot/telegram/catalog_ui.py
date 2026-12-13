@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 
 from gymbot.storage.schema import exercise, plan_slot, program
+from gymbot.telegram.button_labels import button_label
 from gymbot.telegram.messages import NOT_READY
 
 
@@ -13,6 +14,15 @@ class Button:
     payload: dict = field(default_factory=dict)
     relaxed: bool = False
     disabled: bool = False
+    entity: bool = False
+
+    @property
+    def display_text(self):
+        return (
+            self.text
+            if self.entity
+            else button_label(self.text, self.action, self.payload)
+        )
 
 
 @dataclass
@@ -49,6 +59,12 @@ def nav(label, state):
         "Отменить правки": "cancel_prompt",
     }.get(label, "open")
     return Button(label, "navigate", {"target": state, "_navigation": semantic})
+
+
+def entity_link(label, target):
+    return Button(
+        label, "navigate", {"target": target, "_navigation": "open"}, entity=True
+    )
 
 
 def home_link():

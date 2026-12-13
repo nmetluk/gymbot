@@ -3,6 +3,7 @@
 import secrets
 
 from gymbot.storage.schema import notification_key, outbox
+from gymbot.telegram.button_labels import button_label
 from gymbot.telegram.text_pages import pages
 
 
@@ -22,7 +23,12 @@ async def enqueue(
             text=pages(text)[0] + "\nПолный результат: /result",
             keyboard={
                 "inline_keyboard": [
-                    [{"text": "Весь результат", "callback_data": token}]
+                    [
+                        {
+                            "text": button_label("Весь результат", "r_result"),
+                            "callback_data": token,
+                        }
+                    ]
                 ]
             },
             available_at=now,

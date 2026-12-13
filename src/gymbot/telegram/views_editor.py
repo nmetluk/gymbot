@@ -34,7 +34,7 @@ async def render(self, state):
                 [Button("Убрать последний", "pop", {"editor_id": str(draft["id"])})],
             ]
         else:
-            rows.append([Button("Повторить", "", disabled=True)])
+            rows.append([Button("Повторить", "repeat", disabled=True)])
         rows += [
             [
                 prompt(

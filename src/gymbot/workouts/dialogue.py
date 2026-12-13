@@ -13,6 +13,7 @@ from gymbot.storage.schema import (
     work_set,
     work_slot,
 )
+from gymbot.telegram.button_labels import menu_action
 from gymbot.workouts import cards, transfer
 from gymbot.workouts.repository import Workouts, uid
 from gymbot.workouts.views import MODES, WorkoutViews, button
@@ -97,6 +98,7 @@ class WorkoutDialogue:
                 "copy_input",
             }
         )
+        menu = menu_action(text)
         if text == "/resume" or (
             text == "Продолжить"
             and not accepts_text
@@ -108,7 +110,7 @@ class WorkoutDialogue:
         elif (
             action == "train"
             or text == "/train"
-            or (text == "Начать тренировку" and not accepts_text)
+            or (menu == "Начать тренировку" and not accepts_text)
         ):
             active = await self.repo.active()
             if not active:
@@ -124,7 +126,7 @@ class WorkoutDialogue:
         ):
             if accepts_text:
                 return await self.input(text)
-            if text in {
+            if menu in {
                 "Мои программы",
                 "Мои упражнения",
                 "Настройки",

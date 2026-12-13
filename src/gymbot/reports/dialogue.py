@@ -8,6 +8,7 @@ from gymbot.reports.repository import ReportsRepository
 from gymbot.reports.ui import state
 from gymbot.reports.views import ReportViews
 from gymbot.storage.schema import work_set, workout
+from gymbot.telegram.button_labels import menu_action
 from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.workouts.repository import uid
 
@@ -80,10 +81,11 @@ class Reports:
                 raise CatalogError("Пока нет итогов. История появится после занятия.")
             self.state = state("detail", workout_id=str(work["id"]))
             return "reports.result"
-        if not free and text in {"История тренировок", "Моя статистика"}:
+        menu = menu_action(text)
+        if not free and menu in {"История тренировок", "Моя статистика"}:
             self.state = state(
-                "history" if text == "История тренировок" else "stats",
-                period=None if text == "История тренировок" else "month",
+                "history" if menu == "История тренировок" else "stats",
+                period=None if menu == "История тренировок" else "month",
             )
             return "reports.open"
         if not command or not command.startswith("r_"):

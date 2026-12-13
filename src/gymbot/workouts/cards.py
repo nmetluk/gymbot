@@ -312,7 +312,7 @@ async def prepare(repo, slot_id, *, replace=False, page=None, preserve_actions=F
             if button.disabled:
                 buttons.append(
                     {
-                        "text": caption(button.text),
+                        "text": caption(button.display_text),
                         "disabled": {},
                         **(
                             {"style": "success"} if button.text.startswith("✓ ") else {}
@@ -337,7 +337,7 @@ async def prepare(repo, slot_id, *, replace=False, page=None, preserve_actions=F
             )
             buttons.append(
                 {
-                    "text": caption(button.text),
+                    "text": caption(button.display_text),
                     "callback_data": token,
                     **({"style": "primary"} if button.text.startswith("→ ") else {}),
                 }
