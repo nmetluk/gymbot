@@ -20,7 +20,7 @@ from gymbot.storage.schema import (
     work_timer,
     workout,
 )
-from gymbot.telegram.messages import INTRODUCTION
+from gymbot.telegram.messages import INTRODUCTION_PREFIXES, with_introduction
 
 TERMINAL = {
     "sent",
@@ -237,9 +237,9 @@ async def materialize(c, job, ctx):
         not progress
         and not panel["message_id"]
         and job["card_id"]
-        and job["text"].startswith(INTRODUCTION)
+        and job["text"].startswith(INTRODUCTION_PREFIXES)
     ):
-        text = INTRODUCTION + text if not text.startswith(INTRODUCTION) else text
+        text = with_introduction(text)
     values = dict(
         text=text,
         keyboard=None if progress else panel["keyboard"],

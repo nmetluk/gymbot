@@ -15,6 +15,7 @@ from gymbot.runtime import create_event_loop
 from gymbot.safety import Code, Outcome, configure_logging, emit, protected
 from gymbot.storage.database import check_database, make_engine
 from gymbot.storage.migrate import upgrade
+from gymbot.telegram.commands import register_commands
 from gymbot.telegram.poller import Poller
 from gymbot.telegram.transport import MemoryTransport, TelegramTransport
 
@@ -56,8 +57,12 @@ async def demo(engine, settings):
 
 
 async def execute(command, *, file=None, roles=None):
-    live = command in ("poll", "worker")
+    live = command in ("poll", "worker", "set-commands")
     settings = Settings.from_env(live=live)
+    if command == "set-commands":
+        async with Bot(settings.token) as bot:
+            await register_commands(bot)
+        return
     engine = make_engine(settings.database_url)
     bot = None
     worker = None
@@ -145,6 +150,7 @@ def main():
     parser.add_argument(
         "command",
         choices=[
+            "set-commands",
             "migrate",
             "demo",
             "poll",
