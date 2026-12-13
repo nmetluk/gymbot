@@ -3,7 +3,7 @@
 import pytest
 
 from gymbot.storage.schema import draft_session, work_revision, work_set, workout
-from gymbot.telegram.messages import INTRODUCTION, MENU
+from gymbot.telegram.messages import MENU, PRIVACY, WELCOME
 from gymbot.version import SERVICE_VERSION
 from tests.integration.test_home_navigation import client as client
 from tests.integration.test_home_navigation import labels
@@ -14,10 +14,10 @@ pytestmark = pytest.mark.asyncio
 
 async def test_start_updates_same_menu_with_running_version(client):
     c = client
-    menu = f"{MENU}\n\nВерсия бота: {SERVICE_VERSION}"
+    menu = f"{WELCOME}\n\nВерсия бота: {SERVICE_VERSION}"
     await c.send("/start")
     first, identifier = await c.current()
-    assert first.text == INTRODUCTION + menu
+    assert first.text == f"{WELCOME}\n\n{PRIVACY}Версия бота: {SERVICE_VERSION}"
     assert len(labels(first)) == 6
     await c.click("Настройки")
     await c.click("На главную")

@@ -810,7 +810,7 @@ async def test_mode_text_and_menu_do_not_poison_poller_offset(database, text):
     )
     assert await rows(database, workout) == []
     await c.flush()
-    assert "Главное меню" in (await c.current())[0].text
+    assert "🏋️ Ваш дневник тренировок" in (await c.current())[0].text
     await c.poller.acks.drain()
 
 

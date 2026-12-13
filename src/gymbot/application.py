@@ -32,7 +32,7 @@ from gymbot.storage.schema import (
     work_timer,
 )
 from gymbot.telegram.commands import KNOWN_COMMANDS
-from gymbot.telegram.messages import INTRODUCTION, PRIVATE_ONLY
+from gymbot.telegram.messages import PRIVATE_ONLY, WELCOME
 
 # Telegram может переиспользовать ID спустя неделю по своему времени.
 # Получение могло запоздать до 24 ч; ещё сутки запаса покрывают long polling
@@ -250,13 +250,9 @@ class Application:
                                     )
                                 else:
                                     text = message.text or ""
-                                    if text.split(" ", 1)[0] in (
-                                        "/start",
-                                        "/train",
-                                        "/resume",
-                                        "/result",
-                                    ):
-                                        text = text.split(" ", 1)[0]
+                                    command = text.partition(" ")[0]
+                                    if command in KNOWN_COMMANDS:
+                                        text = command
                                     if current["state"].get(
                                         "view"
                                     ) == "input" and not text.startswith("/"):
@@ -431,11 +427,10 @@ class Application:
                         )
                         if valid_callback:
                             if not callback and text == "/start":
-                                screen.text += (
-                                    f"\n\nВерсия бота: {version.SERVICE_VERSION}"
-                                )
+                                version_line = f"Версия бота: {version.SERVICE_VERSION}"
+                                screen.text = f"{WELCOME}\n\n{version_line}"
                             if first:
-                                screen.text = INTRODUCTION + screen.text
+                                catalogue.state["_introduction"] = True
                             panel = await present(
                                 connection, owner, screen, finalize=catalogue.finalize
                             )

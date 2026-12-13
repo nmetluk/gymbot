@@ -16,6 +16,7 @@ from gymbot.telegram.transport import Outgoing, TelegramTransport
 async def bot_api():
     api = SimpleNamespace(
         updates=[],
+        commands={},
         messages={},
         sent=[],
         answers=[],
@@ -32,6 +33,16 @@ async def bot_api():
             offset = int(data["offset"]) if "offset" in data else None
             updates, api.updates[:] = list(api.updates), []
             result = [u for u in updates if offset is None or u["update_id"] >= offset]
+        elif method in {"setMyCommands", "getMyCommands"}:
+            scope = json.loads(data["scope"])["type"]
+            key = (scope, data.get("language_code", ""))
+            if method == "setMyCommands":
+                api.commands[key] = json.loads(data["commands"])
+                result = True
+            else:
+                result = [
+                    dict(command, extra_field=True) for command in api.commands[key]
+                ]
         elif method == "answerCallbackQuery":
             api.answers.append(data["callback_query_id"])
             result = True

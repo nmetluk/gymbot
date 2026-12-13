@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.catalog.repository import CatalogError
 from gymbot.storage.schema import action_key, card, dialog, draft_session, outbox
-from gymbot.telegram.messages import INTRODUCTION
+from gymbot.telegram.messages import INTRODUCTION_PREFIXES, with_introduction
 from gymbot.telegram.text_pages import caption
 
 
@@ -117,7 +117,13 @@ async def present(connection, owner, screen, *, finalize=None):
                 sa.select(outbox.c.id)
                 .where(
                     outbox.c.card_id == panel["id"],
-                    outbox.c.text.startswith(INTRODUCTION),
+                    outbox.c.card_generation == panel["generation"],
+                    sa.or_(
+                        *(
+                            outbox.c.text.startswith(prefix)
+                            for prefix in INTRODUCTION_PREFIXES
+                        )
+                    ),
                     outbox.c.status == "uncertain",
                 )
                 .limit(1)
@@ -133,8 +139,8 @@ async def present(connection, owner, screen, *, finalize=None):
                     sent_version=None,
                 )
             )
-            if unseen_intro and not screen.text.startswith(INTRODUCTION):
-                screen.text = INTRODUCTION + screen.text
+            if unseen_intro:
+                screen.text = with_introduction(screen.text)
     if finalize is not None:
         screen = finalize(screen)
     version = panel["version"] + 1
