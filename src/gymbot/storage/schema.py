@@ -551,6 +551,7 @@ delivery_budget = sa.Table(
     metadata,
     sa.Column("bot_id", sa.BigInteger, primary_key=True),
     sa.Column("chat_id", sa.BigInteger, primary_key=True),  # 0 = общий бюджет бота
+    sa.Column("last_was_delete", sa.Boolean, nullable=False, server_default="false"),
     sa.Column("next_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("paused_until", sa.DateTime(timezone=True), nullable=False),
 )
@@ -604,6 +605,7 @@ outbox.append_column(
 )
 outbox.append_column(sa.Column("timer_generation", sa.BigInteger))
 outbox.append_column(sa.Column("target_message_id", sa.BigInteger))
+outbox.append_column(sa.Column("delete_before", sa.DateTime(timezone=True)))
 outbox.append_column(
     sa.Column("force_text", sa.Boolean, nullable=False, server_default="false")
 )
@@ -616,7 +618,19 @@ outbox.append_column(
 )
 outbox.append_constraint(
     sa.CheckConstraint(
-        "kind IN ('message','card','summary','timer','progress')", name="outbox_kind"
+        "kind IN ('message','card','summary','timer','progress','delete_input')",
+        name="outbox_kind",
+    )
+)
+outbox.append_constraint(
+    sa.CheckConstraint(
+        "kind != 'delete_input' OR (target_message_id IS NOT NULL "
+        "AND target_message_id > 0 AND chat_id > 0 "
+        "AND delete_before IS NOT NULL "
+        "AND card_id IS NULL AND work_card_id IS NULL AND progress_id IS NULL "
+        "AND workout_id IS NULL AND timer_generation IS NULL "
+        "AND text = '' AND NOT menu)",
+        name="outbox_delete_input",
     )
 )
 sa.Index("outbox_workout", outbox.c.workout_id, outbox.c.status)

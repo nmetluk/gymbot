@@ -213,7 +213,11 @@ async def restore(engine, source, key, ledger, now=None):
     with scratch(forbidden=Path(source).parent) as temporary:
         raw = temporary / "snapshot.dump"
         info = await asyncio.to_thread(decrypt, source, raw, key)
-        if info["revision"] not in {"0006_reports_navigation", "0007_pilot"}:
+        if info["revision"] not in {
+            "0006_reports_navigation",
+            "0007_pilot",
+            "0008_input_cleanup",
+        }:
             raise ValueError("unsupported_backup_revision")
         created = datetime.fromisoformat(info["created_at"])
         if now - created > timedelta(days=30) or created > now + timedelta(minutes=5):

@@ -50,6 +50,22 @@ async def rows(engine, table):
         return (await connection.execute(sa.select(table))).mappings().all()
 
 
+async def replies(engine):
+    """Исходящие ответы F; задания delete_input проверяются отдельно в GYM-008."""
+    async with engine.connect() as connection:
+        return (
+            (
+                await connection.execute(
+                    sa.select(outbox)
+                    .where(outbox.c.kind != "delete_input")
+                    .order_by(outbox.c.id)
+                )
+            )
+            .mappings()
+            .all()
+        )
+
+
 async def test_migration_repeat_and_restart_preserve_data(database):
     await check_database(database)
     app = Application(database, 999, Clock())
@@ -58,7 +74,7 @@ async def test_migration_repeat_and_restart_preserve_data(database):
     await database.dispose()  # новые соединения после рестарта процесса
     await check_database(database)
     assert len(await rows(database, account)) == 1
-    assert len(await rows(database, outbox)) == 1
+    assert len(await replies(database)) == 1
     async with database.connect() as connection:
         differences = await connection.run_sync(
             lambda conn: compare_metadata(MigrationContext.configure(conn), metadata)
@@ -80,7 +96,7 @@ async def test_start_new_start_and_draft_preservation(database):
     assert current["owner_id"] == first["owner_id"]
     assert current["draft"] == {"synthetic_draft": ["12", "10"]}
     assert current["version"] == 2
-    jobs = await rows(database, outbox)
+    jobs = await replies(database)
     assert jobs[0]["text"] == INTRODUCTION + MENU
     assert jobs[1]["text"] == MENU
     assert len(await rows(database, account)) == 1
@@ -93,8 +109,10 @@ async def test_concurrent_duplicate_creates_one_effect(database):
         app.process_update(synthetic_update()), app.process_update(synthetic_update())
     )
     assert sorted(results) == ["duplicate", "start"]
-    for table in (account, dialog, processed_update, outbox):
+    for table in (account, dialog, processed_update):
         assert len(await rows(database, table)) == 1
+    assert len(await replies(database)) == 1
+    assert len(await rows(database, outbox)) == 2
     events = await rows(database, event)
     assert {item["type"] for item in events} == {"update.received", "update.duplicate"}
     assert len(events) == 2
@@ -110,7 +128,7 @@ async def test_commit_then_new_worker_delivers_once(database):
     assert await worker.run_once()
     assert not await Worker(database, 999, transport, clock).run_once()
     assert len(transport.sent) == 1
-    assert (await rows(database, outbox))[0]["status"] == "sent"
+    assert (await replies(database))[0]["status"] == "sent"
     assert {row["source"] for row in await rows(database, event)} == {
         "telegram",
         "worker",
@@ -150,7 +168,7 @@ async def test_known_refusal_retry_and_recovery(database):
     transport = MemoryTransport(outcomes=[TemporaryRefusal(7)])
     worker = Worker(database, 999, transport, clock)
     assert await worker.run_once()
-    job = (await rows(database, outbox))[0]
+    job = (await replies(database))[0]
     assert job["status"] == "retry" and job["attempts"] == 1
     assert not transport.sent
     clock.advance(6)
@@ -158,7 +176,7 @@ async def test_known_refusal_retry_and_recovery(database):
     clock.advance(1)
     assert await Worker(database, 999, transport, clock).run_once()
     assert len(transport.sent) == 1
-    assert (await rows(database, outbox))[0]["status"] == "sent"
+    assert (await replies(database))[0]["status"] == "sent"
 
 
 @pytest.mark.parametrize(
@@ -171,9 +189,11 @@ async def test_terminal_failure_is_not_replayed(database, failure, status):
     worker = Worker(database, 999, transport, clock)
     assert await worker.run_once()
     clock.advance(100)
+    assert await Worker(database, 999, transport, clock).run_once()  # cleanup
+    clock.advance(1)
     assert not await Worker(database, 999, transport, clock).run_once()
     assert not transport.sent
-    assert (await rows(database, outbox))[0]["status"] == status
+    assert (await replies(database))[0]["status"] == status
 
 
 async def test_expired_sending_is_uncertain_not_resent(database):
@@ -183,9 +203,10 @@ async def test_expired_sending_is_uncertain_not_resent(database):
     assert await worker._claim() is not None  # смерть после записи попытки
     clock.advance(31)
     restarted_transport = MemoryTransport()
-    assert not await Worker(database, 999, restarted_transport, clock).run_once()
+    assert await Worker(database, 999, restarted_transport, clock).run_once()
+    assert restarted_transport.deleted == [(101, 1001)]
     assert not restarted_transport.sent
-    assert (await rows(database, outbox))[0]["status"] == "uncertain"
+    assert (await replies(database))[0]["status"] == "uncertain"
 
 
 async def test_two_workers_do_not_send_same_job(database):
@@ -224,7 +245,7 @@ async def test_week_idle_reused_id_does_not_conflict_with_old_outbox(database):
     clock.advance(8 * 86400)
     assert await app.offset() is None
     assert await app.process_update(synthetic_update()) == "start"
-    jobs = await rows(database, outbox)
+    jobs = await replies(database)
     assert len(jobs) == 2
     assert len({job["semantic_key"] for job in jobs}) == 2
     assert len(await rows(database, account)) == 1
@@ -265,7 +286,7 @@ async def test_poll_commits_only_successful_prefix_and_replays(database, monkeyp
     transport = MemoryTransport(updates)
     assert await Poller(app, transport).run_once() == 1
     assert transport.poll_offsets == [1002]
-    assert len(await rows(database, outbox)) == 2
+    assert len(await replies(database)) == 2
     assert await app.offset() == 1003
 
 
@@ -309,13 +330,16 @@ async def test_expired_worker_cannot_confirm_delivered_response(database):
         async def send(self, message):
             clock.advance(31)
             # Другой worker уже восстановил истёкшую попытку как uncertain.
-            assert not await Worker(database, 999, MemoryTransport(), clock).run_once()
+            cleanup = MemoryTransport()
+            assert await Worker(database, 999, cleanup, clock).run_once()
+            assert cleanup.deleted == [(101, 1001)]
+            assert not cleanup.sent
             return await super().send(message)
 
     transport = SlowTransport()
     assert await Worker(database, 999, transport, clock).run_once()
     assert len(transport.sent) == 1
-    assert (await rows(database, outbox))[0]["status"] == "uncertain"
+    assert (await replies(database))[0]["status"] == "uncertain"
 
 
 async def test_known_refusals_stop_after_bounded_attempts(database):
@@ -323,11 +347,13 @@ async def test_known_refusals_stop_after_bounded_attempts(database):
     await Application(database, 999, clock).process_update(synthetic_update())
     transport = MemoryTransport(outcomes=[TemporaryRefusal(1) for _ in range(5)])
     worker = Worker(database, 999, transport, clock)
-    for _ in range(5):
+    for _ in range(10):
+        if (await replies(database))[0]["attempts"] == 5:
+            break
         assert await worker.run_once()
         clock.advance(60)
     assert not await worker.run_once()
-    job = (await rows(database, outbox))[0]
+    job = (await replies(database))[0]
     assert job["status"] == "failed" and job["attempts"] == 5
     assert not transport.sent
 
@@ -422,7 +448,7 @@ async def test_demo_cannot_consume_working_outbox(database, monkeypatch, fail_de
     assert observed == [demo_schema]
     for table in tables:
         assert await rows(database, table) == before[table.name]
-    assert (await rows(database, outbox))[0]["status"] == "queued"
+    assert (await replies(database))[0]["status"] == "queued"
     async with database.connect() as connection:
         remains = await connection.scalar(
             sa.text("SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname=:schema)"),
@@ -440,7 +466,7 @@ async def test_first_private_entry_explains_storage_and_first_program_once(
     await app.process_update(synthetic_update(1001, 101, first_command))
     await app.process_update(synthetic_update(1002, 101, "/start"))
     await app.process_update(synthetic_update(1003, 101, "/train"))
-    jobs = await rows(database, outbox)
+    jobs = await replies(database)
     assert len(jobs) == 3
     assert "сохраняет ваши программы" in jobs[0]["text"]
     assert "создайте первую программу" in jobs[0]["text"]
@@ -473,14 +499,22 @@ async def test_chat_migration_refusal_cannot_retarget_private_delivery(database)
             migrate_to_chat_id=-404,
         )
 
-    transport = TelegramTransport(SimpleNamespace(send_message=send_message))
+    async def delete_message(**kwargs):
+        assert kwargs["chat_id"] == 101 and kwargs["message_id"] == 1001
+        return True
+
+    transport = TelegramTransport(
+        SimpleNamespace(send_message=send_message, delete_message=delete_message)
+    )
     worker = Worker(database, 999, transport, clock)
     assert await worker.run_once()
     clock.advance(60)
+    assert await worker.run_once()  # точное удаление входящего сообщения
+    clock.advance(1)
     assert not await worker.run_once()
     assert attempted_chats == [101]
-    assert (await rows(database, outbox))[0]["chat_id"] == 101
-    assert (await rows(database, outbox))[0]["status"] == "failed"
+    assert (await replies(database))[0]["chat_id"] == 101
+    assert (await replies(database))[0]["status"] == "failed"
     assert (await rows(database, account))[0]["private_chat_id"] == 101
 
 
@@ -497,7 +531,7 @@ async def test_delayed_old_update_cannot_hide_smaller_or_reused_id(database, nex
     transport = MemoryTransport([synthetic_update(next_id)])
     assert await Poller(app, transport).run_once() == 1
     assert transport.poll_offsets == [None]  # транспорт реально отсекает ID < offset
-    assert len(await rows(database, outbox)) == 2
+    assert len(await replies(database)) == 2
     assert await app.offset() == next_id + 1
 
 

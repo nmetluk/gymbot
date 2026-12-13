@@ -201,7 +201,10 @@ class Worker:
                         delivery_budget.c.bot_id == self.bot_id,
                         delivery_budget.c.chat_id == job["chat_id"],
                     )
-                    .values(next_at=now + CHAT_INTERVAL)
+                    .values(
+                        next_at=now + CHAT_INTERVAL,
+                        last_was_delete=job["kind"] == "delete_input",
+                    )
                 )
                 await record(c, job, now, "attempt")
                 return dict(job, lease_token=token, attempts=job["attempts"] + 1)
@@ -278,7 +281,11 @@ class Worker:
                     await repair(c, job, ctx, now, str(job["lease_token"]))
                 return
             if current["lease_until"] <= now:
-                status = "retry" if job["target_message_id"] else "uncertain"
+                status = (
+                    ("retry" if job["attempts"] < 5 else "failed")
+                    if job["kind"] == "delete_input"
+                    else ("retry" if job["target_message_id"] else "uncertain")
+                )
                 message_id = None
             bad = await invalid(c, job, ctx, now)
             if bad:
@@ -303,7 +310,7 @@ class Worker:
                     force_text=job["force_text"] or status == "retry",
                 )
             )
-            if status == "retry" and not pause:
+            if status == "retry" and not pause and job["kind"] != "delete_input":
                 await c.execute(
                     delivery_budget.update()
                     .where(
@@ -405,20 +412,29 @@ class Worker:
         message_id, delay = None, 1
         pause = False
         try:
-            message_id = await asyncio.wait_for(
-                self.transport.send(
-                    Outgoing(
-                        job["chat_id"],
-                        job["text"],
-                        job["menu"],
-                        job["keyboard"],
-                        job["target_message_id"],
-                        job["entities"],
-                        job["keyboard_only"],
-                    )
-                ),
-                10,
-            )
+            if job["kind"] == "delete_input":
+                await asyncio.wait_for(
+                    self.transport.delete_message(
+                        job["chat_id"], job["target_message_id"]
+                    ),
+                    10,
+                )
+                message_id = job["target_message_id"]
+            else:
+                message_id = await asyncio.wait_for(
+                    self.transport.send(
+                        Outgoing(
+                            job["chat_id"],
+                            job["text"],
+                            job["menu"],
+                            job["keyboard"],
+                            job["target_message_id"],
+                            job["entities"],
+                            job["keyboard_only"],
+                        )
+                    ),
+                    10,
+                )
             if not isinstance(message_id, int) or message_id <= 0:
                 raise ValueError
             status = "sent"
@@ -432,7 +448,7 @@ class Worker:
             status = (
                 "retry"
                 if job["target_message_id"] and job["attempts"] < 5
-                else "uncertain"
+                else ("failed" if job["kind"] == "delete_input" else "uncertain")
             )
             delay = min(2 ** job["attempts"], 30)
         await self._finish(job, status, message_id, delay, pause=pause)

@@ -722,6 +722,8 @@ async def test_real_aiogram_http_catalog_path(database):
         elif method == "answerCallbackQuery":
             api.answers.append(data["callback_query_id"])
             result = True
+        elif method == "deleteMessage":
+            result = True
         else:
             chat = int(data["chat_id"])
             identifier = (

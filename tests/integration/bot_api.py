@@ -14,7 +14,15 @@ from gymbot.telegram.transport import Outgoing, TelegramTransport
 
 @asynccontextmanager
 async def bot_api():
-    api = SimpleNamespace(updates=[], messages={}, sent=[], answers=[], methods=[])
+    api = SimpleNamespace(
+        updates=[],
+        messages={},
+        sent=[],
+        answers=[],
+        methods=[],
+        deletes=[],
+        delete_outcomes=[],
+    )
 
     async def endpoint(request):
         method = request.match_info["method"]
@@ -26,6 +34,18 @@ async def bot_api():
             result = [u for u in updates if offset is None or u["update_id"] >= offset]
         elif method == "answerCallbackQuery":
             api.answers.append(data["callback_query_id"])
+            result = True
+        elif method == "deleteMessage":
+            key = (int(data["chat_id"]), int(data["message_id"]))
+            api.deletes.append(key)
+            if api.delete_outcomes:
+                outcome = api.delete_outcomes.pop(0)
+                if outcome == "disconnect":
+                    request.transport.close()
+                    return web.Response()
+                if outcome is not None:
+                    return web.json_response(outcome, status=outcome["error_code"])
+            api.messages.pop(key, None)
             result = True
         else:
             chat = int(data["chat_id"])

@@ -34,7 +34,21 @@ async def expire(c, bot_id, now, *, epoch):
         if job is None or job["status"] != "sending" or job["lease_until"] > now:
             continue
         panel = ctx["panel"]
-        if (
+        if job["kind"] == "delete_input":
+            if job["attempts"] < 5:
+                await c.execute(
+                    outbox.update()
+                    .where(outbox.c.id == job["id"])
+                    .values(
+                        status="retry",
+                        lease_token=None,
+                        lease_until=None,
+                        available_at=now,
+                    )
+                )
+            else:
+                await settle(c, job, "failed", now, "lease_expired")
+        elif (
             job["target_message_id"]
             and job["attempts"] < 5
             and panel is not None

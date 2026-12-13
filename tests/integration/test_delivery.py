@@ -1412,7 +1412,11 @@ async def test_old_maintenance_snapshot_preserves_new_epoch_command(
         await old_task
         c.clock.advance()
         assert await fresh.run_once()
-        job = next(j for j in await rows(database, outbox) if j["chat_id"] == 102)
+        job = next(
+            j
+            for j in await rows(database, outbox)
+            if j["chat_id"] == 102 and j["kind"] != "delete_input"
+        )
         assert job["status"] == "sent"
     finally:
         release.set()

@@ -57,6 +57,7 @@ class Outgoing:
 
 class Transport(Protocol):
     async def send(self, message: Outgoing) -> int: ...
+    async def delete_message(self, chat_id: int, message_id: int) -> None: ...
     async def get_updates(self, offset: int | None, limit: int = 100): ...
     async def answer_callback(self, identifier: str, reason: str): ...
 
@@ -82,9 +83,12 @@ def menu_keyboard():
 class MemoryTransport:
     """Только синтетика. Ни сокетов, ни создания Bot."""
 
-    def __init__(self, updates=(), outcomes=()):
+    def __init__(self, updates=(), outcomes=(), delete_outcomes=()):
         self.updates = list(updates)
         self.outcomes = deque(outcomes)
+        self.delete_outcomes = deque(delete_outcomes)
+        self.delete_attempts = []
+        self.deleted = []
         self.sent: list[Outgoing] = []
         self.poll_offsets = []
         self.answers = []
@@ -113,6 +117,14 @@ class MemoryTransport:
         identifier = message.message_id or len(self.sent)
         self.messages[(message.chat_id, identifier)] = message
         return identifier
+
+    async def delete_message(self, chat_id, message_id):
+        self.delete_attempts.append((chat_id, message_id))
+        outcome = self.delete_outcomes.popleft() if self.delete_outcomes else None
+        if isinstance(outcome, Exception):
+            raise outcome
+        if (chat_id, message_id) not in self.deleted:
+            self.deleted.append((chat_id, message_id))
 
     async def answer_callback(self, identifier, reason):
         self.answers.append((identifier, reason))
@@ -198,6 +210,28 @@ class TelegramTransport:
             raise PermanentRefusal() from None
         except Exception:
             # Сетевые ошибки, 5xx и неожиданные ответы могли случиться после отправки.
+            raise UnknownDelivery() from None
+
+    async def delete_message(self, chat_id, message_id):
+        try:
+            result = await self.bot.delete_message(
+                chat_id=chat_id, message_id=message_id, request_timeout=10
+            )
+            if result is not True:
+                raise UnknownDelivery()
+        except TelegramRetryAfter as error:
+            raise TemporaryRefusal(error.retry_after) from None
+        except TelegramBadRequest as error:
+            # Повтор после потерянного ответа безопасен: нужного сообщения уже нет.
+            if "message to delete not found" in error.message.lower():
+                return
+            raise PermanentRefusal() from None
+        except (TelegramNetworkError, TelegramServerError):
+            raise UnknownDelivery() from None
+        except TelegramAPIError:
+            # Включая запрет, возраст, неверный токен и миграцию: адрес не меняется.
+            raise PermanentRefusal() from None
+        except Exception:
             raise UnknownDelivery() from None
 
     async def answer_callback(self, identifier, reason):
