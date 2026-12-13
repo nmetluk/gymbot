@@ -1,0 +1,164 @@
+{
+  "source": "ТЗ 1.1, разделы 9, 11–13, 17–20",
+  "circuit": {
+    "mode": "all_at_once",
+    "started_at": "2026-12-10T10:00:00Z",
+    "slots": [
+      {
+        "id": "A",
+        "exercise": "Отжимания",
+        "plan": [
+          "15",
+          "15",
+          "12",
+          "10",
+          "5"
+        ]
+      },
+      {
+        "id": "B",
+        "exercise": "Сгибание рук",
+        "plan": [
+          "15(5кг)"
+        ]
+      },
+      {
+        "id": "C",
+        "exercise": "Планка",
+        "plan": [
+          "30 сек"
+        ]
+      }
+    ],
+    "sequence": [
+      [
+        "A",
+        1,
+        40
+      ],
+      [
+        "A",
+        2,
+        130
+      ],
+      [
+        "B",
+        1,
+        190
+      ],
+      [
+        "C",
+        1,
+        240
+      ],
+      [
+        "A",
+        3,
+        310
+      ],
+      [
+        "A",
+        4,
+        390
+      ],
+      [
+        "A",
+        5,
+        490
+      ]
+    ],
+    "expected": {
+      "duration_s": 490,
+      "done": 7,
+      "pushups": 57,
+      "recognized_sets": 6,
+      "repetitions": 72,
+      "volume_kg": "75",
+      "within_intervals_s": [
+        90,
+        80,
+        100
+      ],
+      "between_intervals_s": [
+        60,
+        50,
+        70
+      ],
+      "within_mean_s": 90,
+      "between_mean_s": 60
+    }
+  },
+  "december": {
+    "timezone": "UTC",
+    "workouts": [
+      {
+        "started_at": "2026-12-04T10:00:00Z",
+        "duration_s": 2400,
+        "bench": [
+          "8(80кг)",
+          "5(60кг)"
+        ],
+        "other": [
+          [
+            "10",
+            "done",
+            "plan"
+          ],
+          [
+            "30 сек",
+            "done",
+            "plan"
+          ]
+        ]
+      },
+      {
+        "started_at": "2026-12-11T10:00:00Z",
+        "duration_s": 3000,
+        "bench": [
+          "10(80кг)",
+          "5(60кг)"
+        ],
+        "other": [
+          [
+            "12",
+            "done",
+            "plan"
+          ],
+          [
+            "10",
+            "skipped",
+            "plan"
+          ],
+          [
+            "20",
+            "done",
+            "extra"
+          ]
+        ]
+      }
+    ],
+    "expected": {
+      "workouts": 2,
+      "duration_s": 5400,
+      "planned_done": 7,
+      "planned_total": 8,
+      "extra_done": 1,
+      "repetitions": 70,
+      "recognized_sets": 7,
+      "volume_kg": "2040",
+      "personal_records": 2
+    },
+    "correct_second_bench_to": "7(80кг)",
+    "corrected": {
+      "workout_volume_kg": "860",
+      "personal_records": 0
+    }
+  },
+  "rest_timer": {
+    "a_at": "10:00:00",
+    "a_seconds": 90,
+    "b_at": "10:00:40",
+    "b_seconds": 60,
+    "expected_notification": "10:01:40"
+  }
+}
