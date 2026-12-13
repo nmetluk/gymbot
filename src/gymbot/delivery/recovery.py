@@ -29,7 +29,7 @@ async def expire(c, bot_id, now, *, epoch):
         job = await one(
             c, sa.select(outbox).where(outbox.c.id == candidate["id"]).with_for_update()
         )
-        if job["status"] != "sending" or job["lease_until"] > now:
+        if job is None or job["status"] != "sending" or job["lease_until"] > now:
             continue
         panel = ctx["panel"]
         if (
@@ -90,10 +90,15 @@ async def fence(c, bot_id, now):
         job = await one(
             c, sa.select(outbox).where(outbox.c.id == candidate["id"]).with_for_update()
         )
-        if job["delivery_epoch"] < epoch and job["status"] in (
-            "queued",
-            "retry",
-            "sending",
+        if (
+            job is not None
+            and job["delivery_epoch"] < epoch
+            and job["status"]
+            in (
+                "queued",
+                "retry",
+                "sending",
+            )
         ):
             await settle(c, job, "suppressed_restore", now, "delivery_epoch")
     await c.execute(

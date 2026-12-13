@@ -121,6 +121,23 @@ class Worker:
                     .where(outbox.c.id == candidate["id"])
                     .with_for_update(),
                 )
+                if job is None:
+                    # Кандидат мог исчезнуть вместе с профилем после SELECT.
+                    from gymbot.storage.schema import account
+
+                    owner_exists = await c.scalar(
+                        sa.select(account.c.id).where(
+                            account.c.private_chat_id == candidate["chat_id"]
+                        )
+                    )
+                    if owner_exists is None:
+                        await c.execute(
+                            delivery_budget.delete().where(
+                                delivery_budget.c.bot_id == self.bot_id,
+                                delivery_budget.c.chat_id == candidate["chat_id"],
+                            )
+                        )
+                    continue
                 if job["status"] not in READY:
                     continue
                 bad = await invalid(c, job, ctx, now)
@@ -199,7 +216,8 @@ class Worker:
                 sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
             )
             if (
-                job["status"] != "sending"
+                job is None
+                or job["status"] != "sending"
                 or job["lease_token"] != claimed["lease_token"]
                 or job["lease_until"] <= now
             ):
@@ -242,6 +260,9 @@ class Worker:
             current = await one(
                 c, sa.select(outbox).where(outbox.c.id == job["id"]).with_for_update()
             )
+            if current is None:
+                # Удаление не отменяет реальный общий Retry-After, применённый выше.
+                return
             if (
                 current["status"] != "sending"
                 or current["lease_token"] != job["lease_token"]
@@ -366,6 +387,8 @@ class Worker:
             identifier = await c.scalar(
                 sa.select(event.c.correlation_id).where(event.c.id == job["event_id"])
             )
+        if identifier is None:
+            return True  # Профиль и событие удалены после preflight, до HTTP.
         with correlated(identifier):
             return await self._deliver(job)
 

@@ -86,7 +86,9 @@ async def scan(c, bot_id, now, *, restart=False, expected_epoch=None):
             .with_for_update(),
         )
         if (
-            timer["status"] not in ("pending", "queued")
+            work is None
+            or timer is None
+            or timer["status"] not in ("pending", "queued")
             or timer["bot_id"] != bot_id
             or timer["due_at"] is None
             or timer["due_at"] > now

@@ -448,6 +448,9 @@ async def test_first_private_entry_explains_storage_and_first_program_once(
     assert jobs[2]["text"] == EMPTY_PLAN
     assert "сохраняет ваши программы" not in jobs[1]["text"]
     assert "создайте первую программу" not in jobs[1]["text"]
+    from gymbot.storage.schema import workout
+
+    assert not await rows(database, workout)
 
 
 async def test_chat_migration_refusal_cannot_retarget_private_delivery(database):

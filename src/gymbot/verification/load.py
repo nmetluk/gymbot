@@ -234,6 +234,7 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
     records = Records()
     queue_samples = []
     errors = []
+    receiving_busy = False
 
     async def sending(worker):
         while not stop.is_set():
@@ -241,9 +242,14 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
                 await asyncio.sleep(0.01)
 
     async def receiving():
+        nonlocal receiving_busy
         while not stop.is_set():
             if transport.updates:
-                await poller.run_once()
+                receiving_busy = True
+                try:
+                    await poller.run_once()
+                finally:
+                    receiving_busy = False
             else:
                 await asyncio.sleep(0.005)
 
@@ -276,7 +282,7 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
                     .select_from(outbox)
                     .where(outbox.c.status.in_(["queued", "retry", "sending"]))
                 )
-            if not transport.updates and not pending:
+            if not transport.updates and not receiving_busy and not pending:
                 await poller.acks.drain()
                 return
             for task in tasks:
@@ -379,13 +385,26 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
             .select_from(work_set)
             .where(work_set.c.status == "done")
         )
+        all_facts = await c.scalar(sa.select(sa.func.count()).select_from(work_set))
         revisions = await c.scalar(
             sa.select(sa.func.count()).select_from(work_revision)
         )
-        summaries = await c.scalar(
-            sa.select(sa.func.count())
-            .select_from(outbox)
-            .where(outbox.c.kind == "summary")
+        summary_jobs = [j for j in jobs if j["kind"] == "summary"]
+        summaries = len(summary_jobs)
+        summary_counts = Counter(
+            j["chat_id"] for j in summary_jobs if j["status"] == "sent"
+        )
+        summary_contents = all(
+            j["status"] == "sent"
+            and j["message_id"] is not None
+            and j["text"].startswith("Поздравляем! Тренировка завершена")
+            and f"Выполнено: {sets}. Пропущено: 0. Осталось: 0." in j["text"]
+            and f"По плану: {sets} из {sets}. Дополнительных выполнено: 0." in j["text"]
+            and f"Учтено {sets * 10} повторений в {sets} из {sets} подходов."
+            in j["text"]
+            and (j["chat_id"], j["message_id"]) in transport.messages
+            and transport.messages[(j["chat_id"], j["message_id"])].text == j["text"]
+            for j in summary_jobs
         )
         per_owner = (
             await c.execute(
@@ -442,8 +461,12 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
         outcomes=dict(outcomes),
         completed=states.get("completed", 0),
         done_facts=facts,
+        all_facts=all_facts,
         revisions=revisions,
         summaries=summaries,
+        sent_summaries=sum(summary_counts.values()),
+        summary_per_owner_counts=sorted(Counter(summary_counts.values()).items()),
+        summary_contents_verified=summary_contents,
         owner_fact_counts=sorted(Counter(n for _, n in per_owner).items()),
         max_queue=max((n for n, _ in queue_samples), default=0),
         oldest_queue_seconds=round(
@@ -462,8 +485,12 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
     report["passed"] = (
         len(accepted) == total
         and facts == total
+        and all_facts == revisions == total
         and states == {"completed": users}
         and summaries == users
+        and len(summary_counts) == users
+        and all(n == 1 for n in summary_counts.values())
+        and summary_contents
         and all(n == sets for _, n in per_owner)
         and len(delays) == total
         and report["ingress_commit_ms"]["p95"] <= 500

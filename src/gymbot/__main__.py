@@ -81,6 +81,7 @@ async def execute(command, *, file=None, roles=None):
             "replay-deletions",
             "roles",
             "init-ledger",
+            "clean-scratch",
         }:
             from gymbot.operations.backup import backup, restore
             from gymbot.operations.erasure import replay
@@ -93,7 +94,12 @@ async def execute(command, *, file=None, roles=None):
                 file is None or settings.backup_key is None
             ):
                 raise ValueError("encrypted_backup_configuration")
-            if command == "init-ledger":
+            if command == "clean-scratch":
+                from gymbot.operations.scratch import scratch
+
+                with scratch():
+                    pass
+            elif command == "init-ledger":
                 if ledger is None:
                     raise ValueError("erasure_ledger_required")
                 ledger.initialize()
@@ -149,6 +155,7 @@ def main():
             "replay-deletions",
             "roles",
             "init-ledger",
+            "clean-scratch",
         ],
     )
     parser.add_argument("--file", help="Путь к зашифрованной копии")

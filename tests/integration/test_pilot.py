@@ -140,6 +140,50 @@ async def test_restore_interruption_is_gated_and_resumable(
         assert await module.restore(target, archive, b"B" * 32, ledger, now) == result
 
 
+async def test_outstanding_erasure_survives_31_day_downtime(database, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from gymbot.__main__ import synthetic_update
+    from gymbot.application import Application
+
+    now = datetime.now(UTC)
+    await Application(database, 999).process_update(synthetic_update())
+    owner = (await rows(database, account))[0]
+    ledger = ErasureLedger(tmp_path / "ledger", b"E" * 32)
+    ledger.initialize()
+    ledger.append(owner["id"], now)  # fsync успел, SQL commit ещё нет.
+    assert await replay(database, ledger, now + timedelta(days=31)) == 1
+    assert not await rows(database, account)
+
+
+async def test_custom_schema_restore_refuses_default_search_path(database, tmp_path):
+    from gymbot.operations.backup import backup, restore
+    from gymbot.safety import SafeError
+    from gymbot.storage.database import make_engine
+
+    c = DeliveryClient(database)
+    await c.send("/start")
+    ledger = ErasureLedger(tmp_path / "ledger", b"E" * 32)
+    ledger.initialize()
+    archive = tmp_path / "snapshot.enc"
+    await backup(database, archive, b"B" * 32)
+    async with empty_target(database) as (correct, schema):
+        wrong = make_engine(correct.url)
+        try:
+            with pytest.raises(SafeError):
+                await restore(wrong, archive, b"B" * 32, ledger)
+            async with correct.connect() as conn:
+                from gymbot.operations import gate
+
+                assert not await gate.exists(conn)
+                assert not await conn.scalar(
+                    sa.text("SELECT to_regclass(:relation)"),
+                    {"relation": schema + ".account"},
+                )
+        finally:
+            await wrong.dispose()
+
+
 async def test_user_erasure_repeat_old_keys_other_owner_and_replay(database, tmp_path):
     c = DeliveryClient(database)
     ledger = ErasureLedger(tmp_path / "separate-ledger.jsonl", b"E" * 32)
@@ -444,3 +488,291 @@ async def test_runtime_and_backup_roles_are_minimal(database, tmp_path):
                     )
                     await conn.execute(sa.text(f'DROP OWNED BY "{name}"'))
                     await conn.execute(sa.text(f'DROP ROLE "{name}"'))
+
+
+@pytest.mark.parametrize("rate_limited", [False, True])
+async def test_erasure_during_delivery_preserves_global_pause(
+    database, tmp_path, rate_limited
+):
+    from datetime import UTC, datetime, timedelta
+
+    from gymbot.__main__ import synthetic_update
+    from gymbot.application import Application
+    from gymbot.delivery.worker import Worker
+    from gymbot.operations.erasure import erase
+    from gymbot.storage.schema import delivery_budget
+    from gymbot.telegram.transport import MemoryTransport, TemporaryRefusal
+
+    ledger = ErasureLedger(tmp_path / "ledger", b"E" * 32)
+    ledger.initialize()
+    now = datetime.now(UTC)
+
+    class DeletingTransport(MemoryTransport):
+        async def send(self, message):
+            async with database.begin() as conn:
+                owner = (await conn.execute(sa.select(account))).mappings().one()
+                await erase(conn, owner, ledger, now)
+            if rate_limited:
+                raise TemporaryRefusal(30)
+            return await super().send(message)
+
+    await Application(database, 999).process_update(synthetic_update())
+    worker = Worker(database, 999, DeletingTransport())
+    try:
+        assert await worker.run_once()
+        assert not await rows(database, account)
+        assert not await rows(database, outbox)
+        if rate_limited:
+            async with database.connect() as conn:
+                pause = await conn.scalar(
+                    sa.select(delivery_budget.c.paused_until).where(
+                        delivery_budget.c.chat_id == 0
+                    )
+                )
+                assert pause >= now + timedelta(seconds=30)
+    finally:
+        await worker.close()
+
+
+@pytest.mark.parametrize("phase", ["preflight", "expire", "fence"])
+async def test_deleted_candidate_is_normal_during_delivery_maintenance(
+    database, tmp_path, monkeypatch, phase
+):
+    from datetime import timedelta
+
+    from gymbot.delivery import recovery
+    from gymbot.delivery.worker import Worker
+    from gymbot.operations.erasure import erase
+    from gymbot.storage.schema import poll_cursor
+    from gymbot.telegram.transport import MemoryTransport
+
+    c = DeliveryClient(database)
+    c.autoflush = False
+    await c.send("/start")
+    ledger = ErasureLedger(tmp_path / "ledger", b"E" * 32)
+    ledger.initialize()
+    worker = Worker(database, 999, MemoryTransport(), c.clock)
+    try:
+        claimed = await worker._claim()
+        assert claimed
+        original = recovery.lock_context
+
+        async def deleting_context(conn, job):
+            async with database.begin() as other:
+                owner = (await other.execute(sa.select(account))).mappings().one()
+                await erase(other, owner, ledger, c.clock.now())
+            return await original(conn, job)
+
+        if phase == "preflight":
+            async with database.begin() as conn:
+                owner = (await conn.execute(sa.select(account))).mappings().one()
+                await erase(conn, owner, ledger, c.clock.now())
+            assert await worker._preflight(claimed) is None
+        else:
+            monkeypatch.setattr(recovery, "lock_context", deleting_context)
+            async with database.begin() as conn:
+                if phase == "expire":
+                    await recovery.expire(
+                        conn, 999, c.clock.now() + timedelta(seconds=31), epoch=1
+                    )
+                else:
+                    await conn.execute(poll_cursor.update().values(delivery_epoch=2))
+                    await recovery.fence(conn, 999, c.clock.now())
+        assert not await rows(database, outbox)
+        assert not await rows(database, account)
+    finally:
+        await worker.close()
+
+
+async def test_acceptance_22_navigation_and_stale_key_do_not_change_intervals(database):
+    from datetime import timedelta
+
+    from gymbot.reports.metrics import totals
+    from gymbot.storage.schema import work_revision, workout
+    from tests.integration.test_reports import entries
+
+    c = DeliveryClient(database)
+    await c.build((("15", "12"),))
+    await c.launch()
+    started = (await rows(database, workout))[0]["started_at"]
+    first = await c.position_button(1, "→ 1.")
+    c.clock.value = started + timedelta(seconds=30)
+    await c.update(c.callback(*first))
+    c.clock.value = started + timedelta(seconds=60)
+    await c.send("Мои программы")
+    await c.click("Назад")
+    await c.update(c.callback(*first))  # отдельный update со старым жившим ключом
+    c.clock.value = started + timedelta(seconds=120)
+    await c.press(1, "→ 2.")
+    work, slots, items = (await entries(c))[0]
+    result = totals(work, slots, items)
+    assert result["done"] == 2 and result["within_intervals_s"] == [90]
+    assert result["between_intervals_s"] == [] and result["duration_s"] == 120
+    assert len(await rows(database, work_revision)) == 2
+    assert any(e["reason"] == "stale" for e in await rows(database, event))
+
+
+@pytest.mark.parametrize(
+    "privilege", ["member", "set_role", "schema_create", "database_create"]
+)
+async def test_provision_refuses_existing_effective_privileges(database, privilege):
+    from uuid import uuid4
+
+    from gymbot.operations.roles import provision
+
+    prefix = "gx_" + uuid4().hex[:12]
+    migrator, runtime, backup, parent = [
+        prefix + s for s in ("_ddl", "_app", "_read", "_parent")
+    ]
+    try:
+        async with database.begin() as conn:
+            schema = await conn.scalar(sa.text("SELECT current_schema()"))
+            database_name = await conn.scalar(sa.text("SELECT current_database()"))
+            inherit = "NOINHERIT" if privilege == "set_role" else "INHERIT"
+            await conn.execute(sa.text(f'CREATE ROLE "{runtime}" NOLOGIN {inherit}'))
+            if privilege in {"member", "set_role"}:
+                await conn.execute(sa.text(f'CREATE ROLE "{parent}" NOLOGIN CREATEDB'))
+                await conn.execute(sa.text(f'GRANT "{parent}" TO "{runtime}"'))
+            elif privilege == "schema_create":
+                await conn.execute(
+                    sa.text(f'GRANT CREATE ON SCHEMA "{schema}" TO "{runtime}"')
+                )
+            else:
+                await conn.execute(
+                    sa.text(
+                        f'GRANT CREATE ON DATABASE "{database_name}" TO "{runtime}"'
+                    )
+                )
+        with pytest.raises(ValueError):
+            await provision(database, migrator, runtime, backup)
+        async with database.connect() as conn:
+            assert not await conn.scalar(
+                sa.text("SELECT 1 FROM pg_roles WHERE rolname=:name"),
+                {"name": migrator},
+            )
+            if privilege in {"member", "set_role"}:
+                # Отказ не меняет чужую роль и не отзывает её права/членство.
+                assert await conn.scalar(
+                    sa.text("SELECT rolcreatedb FROM pg_roles WHERE rolname=:name"),
+                    {"name": parent},
+                )
+                assert await conn.scalar(
+                    sa.text("SELECT pg_has_role(:member,:parent,'MEMBER')"),
+                    {"member": runtime, "parent": parent},
+                )
+    finally:
+        async with database.begin() as conn:
+            for name in (runtime, parent, migrator, backup):
+                if await conn.scalar(
+                    sa.text("SELECT 1 FROM pg_roles WHERE rolname=:name"),
+                    {"name": name},
+                ):
+                    await conn.execute(sa.text(f'DROP OWNED BY "{name}"'))
+                    await conn.execute(sa.text(f'DROP ROLE "{name}"'))
+
+
+async def test_erased_claim_candidate_does_not_recreate_private_budget(
+    database, tmp_path, monkeypatch
+):
+    import importlib
+
+    from gymbot.delivery.worker import Worker
+    from gymbot.operations.erasure import erase
+    from gymbot.storage.schema import delivery_budget
+    from gymbot.telegram.transport import MemoryTransport
+
+    module = importlib.import_module("gymbot.delivery.worker")
+    c = DeliveryClient(database)
+    c.autoflush = False
+    await c.send("/start")
+    ledger = ErasureLedger(tmp_path / "ledger", b"E" * 32)
+    ledger.initialize()
+    original = module.ready_heads
+
+    async def deleting_heads(conn, *args):
+        candidates = await original(conn, *args)
+        async with database.begin() as other:
+            owner = (await other.execute(sa.select(account))).mappings().one()
+            await erase(other, owner, ledger, c.clock.now())
+        return candidates
+
+    worker = Worker(database, 999, MemoryTransport(), c.clock)
+    try:
+        monkeypatch.setattr(module, "ready_heads", deleting_heads)
+        assert await worker._claim() is None
+        assert not await rows(database, account)
+        assert all(b["chat_id"] == 0 for b in await rows(database, delivery_budget))
+    finally:
+        await worker.close()
+
+
+async def test_real_pg_cli_encoded_password_backup_and_restore(database, tmp_path):
+    from uuid import uuid4
+
+    from gymbot.operations.backup import backup, restore
+    from gymbot.storage.database import make_engine
+
+    role = "gx_cli_" + uuid4().hex[:12]
+    password = "synthetic:@/%пароль"
+    ledger = ErasureLedger(tmp_path / "ledger", b"E" * 32)
+    ledger.initialize()
+    reader = None
+    try:
+        async with database.begin() as conn:
+            schema = await conn.scalar(sa.text("SELECT current_schema()"))
+            # Создаваемая собственная роль, никаких рабочих паролей.
+            quoted = conn.dialect.identifier_preparer.quote
+            # DDL PASSWORD не принимает bind; литерал цитирует psycopg adapter.
+            from psycopg import sql
+
+            statement = (
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}")
+                .format(sql.Identifier(role), sql.Literal(password))
+                .as_string()
+            )
+            await conn.execute(sa.text(statement))
+            await conn.execute(
+                sa.text(f'GRANT USAGE ON SCHEMA {quoted(schema)} TO "{role}"')
+            )
+            await conn.execute(
+                sa.text(
+                    f'GRANT SELECT ON ALL TABLES IN SCHEMA {quoted(schema)} TO "{role}"'
+                )
+            )
+            await conn.execute(
+                sa.text(
+                    "GRANT SELECT ON ALL SEQUENCES IN SCHEMA "
+                    f'{quoted(schema)} TO "{role}"'
+                )
+            )
+        reader = make_engine(
+            database.url.set(username=role, password=password),
+            options=f"-csearch_path={schema}",
+        )
+        archive = tmp_path / "encoded.enc"
+        await backup(reader, archive, b"B" * 32)
+        async with empty_target(database) as (target, _):
+            async with target.begin() as conn:
+                name = await conn.scalar(sa.text("SELECT current_database()"))
+                await conn.execute(
+                    sa.text(f'GRANT CREATE ON DATABASE "{name}" TO "{role}"')
+                )
+            operator = make_engine(
+                target.url.set(username=role, password=password),
+                options=f"-csearch_path={schema}",
+            )
+            try:
+                assert (await restore(operator, archive, b"B" * 32, ledger))[
+                    "revision"
+                ] == "0007_pilot"
+            finally:
+                await operator.dispose()
+    finally:
+        if reader:
+            await reader.dispose()
+        async with database.begin() as conn:
+            if await conn.scalar(
+                sa.text("SELECT 1 FROM pg_roles WHERE rolname=:name"), {"name": role}
+            ):
+                await conn.execute(sa.text(f'DROP OWNED BY "{role}"'))
+                await conn.execute(sa.text(f'DROP ROLE "{role}"'))

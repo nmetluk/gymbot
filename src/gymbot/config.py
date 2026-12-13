@@ -69,6 +69,9 @@ class Settings:
                 value = os.environ.get(name)
                 if value is None:
                     return None
+                if len(value) not in {43, 44}:
+                    raise ValueError
+                value += "=" * (-len(value) % 4)
                 decoded = base64.b64decode(value, altchars=b"-_", validate=True)
                 if len(decoded) != 32:
                     raise ValueError

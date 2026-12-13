@@ -293,3 +293,14 @@ async def test_known_not_modified_edit_is_success(keyboard_only):
         Outgoing(101, "Текст", message_id=5, keyboard_only=keyboard_only)
     )
     assert result == 5
+
+
+def test_configuration_accepts_documented_unpadded_keys(config_env):
+    import secrets
+
+    generated = secrets.token_urlsafe(32)
+    config_env.setenv("GYMBOT_ERASURE_KEY", generated)
+    config_env.setenv("GYMBOT_BACKUP_KEY", generated)
+    settings = Settings.from_env()
+    assert len(settings.erasure_key) == len(settings.backup_key) == 32
+    assert generated not in repr(settings)

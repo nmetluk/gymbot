@@ -49,7 +49,17 @@ MAPPING = {
     41: ("reports", "acceptance_37_41_december_late_correction_recomputes_records"),
     42: ("reports_metrics", "acceptance_42_equality_weight_and_new_weight_baseline"),
 }
-MANUAL = {1, 3, 4, 7, 17, 18, 19, 21, 25, 29}
+MANUAL = {1, 4, 7, 9, 10, 17, 18, 19, 21, 25, 29}
+SUPPLEMENTS = {
+    1: [("foundation", "first_private_entry_explains_storage_and_first_program_once")],
+    3: [("input", "field_boundaries")],
+    12: [("workouts", "circuit_fixture_independent_cards_next_and_replay")],
+    22: [("pilot", "acceptance_22_navigation_and_stale_key_do_not_change_intervals")],
+    25: [("workouts", "repeat_preview_distinguishes_single_property_change")],
+    31: [("workouts", "transfer_version_conflict_separate_copy")],
+    35: [("delivery", "inherit_custom_off_and_manual_stop_through_buttons")],
+    36: [("workouts", "fact_confirm_correction_undo_timer_and_skip")],
+}
 
 
 def build(junit, output):
@@ -57,24 +67,29 @@ def build(junit, output):
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     rows = []
     for number, (module, name) in MAPPING.items():
-        expected = "test_" + name
-        matches = [
-            t
-            for t in root.iter("testcase")
-            if t.get("classname", "").endswith("test_" + module)
-            and t.get("name", "").split("[")[0] == expected
-        ]
-        passed = bool(matches) and all(len(list(t)) == 0 for t in matches)
+        proofs = []
+        for unit, function in [(module, name), *SUPPLEMENTS.get(number, [])]:
+            expected = "test_" + function
+            matches = [
+                t
+                for t in root.iter("testcase")
+                if t.get("classname", "").endswith("test_" + unit)
+                and t.get("name", "").split("[")[0] == expected
+            ]
+            prefix = "integration/" if unit not in {"reports_metrics", "input"} else ""
+            proofs.append(
+                dict(
+                    test=f"tests/{prefix}test_{unit}.py::{expected}",
+                    cases=len(matches),
+                    passed=bool(matches) and all(len(list(t)) == 0 for t in matches),
+                )
+            )
+        passed = all(p["passed"] for p in proofs)
         rows.append(
             dict(
                 number=number,
                 head=head,
-                test=(
-                    "tests/"
-                    + ("integration/" if module != "reports_metrics" else "")
-                    + f"test_{module}.py::{expected}"
-                ),
-                cases=len(matches),
+                proofs=proofs,
                 result="passed" if passed else "not_proven",
                 conditions=(
                     "Чистый расчёт на эталоне; синтетические факты"

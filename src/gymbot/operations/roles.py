@@ -32,6 +32,22 @@ async def provision(engine, migrator, runtime, backup):
             ).first()
             if existing and any(existing):
                 raise ValueError("existing_role_not_minimal")
+            if existing:
+                # INHERIT false тоже допускает SET ROLE: отвергаем любое членство.
+                unsafe = await c.scalar(
+                    sa.text(
+                        "SELECT EXISTS(SELECT 1 FROM pg_auth_members m "
+                        "JOIN pg_roles r ON r.oid=m.member WHERE r.rolname=:name) "
+                        "OR has_database_privilege(:name,current_database(),'CREATE') "
+                        "OR EXISTS(SELECT 1 FROM pg_namespace n "
+                        "WHERE n.nspname !~ '^pg_' AND n.nspname!='information_schema' "
+                        "AND NOT (:migrator AND n.nspname=current_schema()) "
+                        "AND has_schema_privilege(:name,n.oid,'CREATE'))"
+                    ),
+                    {"name": name, "migrator": name == migrator},
+                )
+                if unsafe:
+                    raise ValueError("existing_role_effective_privileges")
             exists = existing is not None
             if not exists:
                 await c.execute(

@@ -15,10 +15,12 @@ from pathlib import Path
 import sqlalchemy as sa
 from alembic import command
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from sqlalchemy.engine import URL
 
 from gymbot.operations import gate
 from gymbot.operations.erasure import replay_rows
 from gymbot.operations.recovery import fence_rows
+from gymbot.operations.scratch import scratch
 from gymbot.safety import Code, protected
 from gymbot.storage.migrate import alembic_config
 
@@ -45,11 +47,27 @@ def executable(name):
 
 def pg_call(engine, name, arguments):
     environment = dict(os.environ)
-    if engine.url.password:
-        environment["PGPASSWORD"] = engine.url.password
-    url = engine.url.set(drivername="postgresql", password=None).render_as_string(
-        hide_password=False
-    )
+    original = engine.url
+    # URL.set(password=None) сохраняет прежний пароль. Создаём новый URL без него.
+    query = dict(original.query)
+    password = query.pop("password", original.password)
+    passfile = query.pop("passfile", None)
+    if password is not None:
+        if not isinstance(password, str):
+            raise ValueError("single_password_required")
+        environment["PGPASSWORD"] = password
+    if passfile is not None:
+        if not isinstance(passfile, str):
+            raise ValueError("single_passfile_required")
+        environment["PGPASSFILE"] = passfile
+    url = URL.create(
+        "postgresql",
+        username=original.username,
+        host=original.host,
+        port=original.port,
+        database=original.database,
+        query=query,
+    ).render_as_string(hide_password=False)
     subprocess.run(
         [executable(name), *arguments, "--dbname", url],
         env=environment,
@@ -131,10 +149,13 @@ async def backup(engine, destination, key, now=None):
     )
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        prefix=".gymbot-backup-", dir=destination.parent
-    ) as temporary:
-        raw = Path(temporary) / "snapshot.dump"
+    with (
+        scratch(forbidden=destination.parent) as private,
+        tempfile.TemporaryDirectory(
+            prefix=".gymbot-backup-", dir=destination.parent
+        ) as temporary,
+    ):
+        raw = private / "snapshot.dump"
         await asyncio.to_thread(
             pg_call,
             engine,
@@ -163,8 +184,8 @@ async def restore(engine, source, key, ledger, now=None):
     ledger.records()
     with open(source, "rb") as incoming:
         digest = hashlib.file_digest(incoming, "sha256").hexdigest()
-    with tempfile.TemporaryDirectory(prefix="gymbot-restore-") as temporary:
-        raw = Path(temporary) / "snapshot.dump"
+    with scratch(forbidden=Path(source).parent) as temporary:
+        raw = temporary / "snapshot.dump"
         info = await asyncio.to_thread(decrypt, source, raw, key)
         if info["revision"] not in {"0006_reports_navigation", "0007_pilot"}:
             raise ValueError("unsupported_backup_revision")
@@ -173,6 +194,15 @@ async def restore(engine, source, key, ledger, now=None):
             raise ValueError("backup_outside_retention")
         schema = info["schema"]
         async with engine.begin() as c:
+            # Не допускаем replay/fence в public при импорте другой схемы.
+            current = await c.scalar(sa.text("SELECT current_schema()"))
+            if current != schema:
+                path = await c.scalar(sa.text("SHOW search_path"))
+                configured = await c.scalar(
+                    sa.text("SELECT parse_ident(:path)"), {"path": path}
+                )
+                if configured != [schema]:
+                    raise ValueError("restore_search_path_mismatch")
             progress = await gate.state(c, schema)
             if progress is not None and progress["backup_digest"] != digest:
                 raise ValueError("different_restore_already_started")

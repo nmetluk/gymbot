@@ -210,11 +210,9 @@ async def replay(engine, ledger, now):
 
 
 async def replay_rows(connection, ledger, now):
-    subjects = {
-        r["subject"]
-        for r in ledger.records()
-        if datetime.fromisoformat(r["expires_at"]) > now
-    }
+    # expires_at — минимальный срок хранения копий, не срок действия намерения.
+    # Сбой до commit и длительный простой не дают права вернуть профиль.
+    subjects = {r["subject"] for r in ledger.records()}
     erased = 0
     owners = (
         (await connection.execute(sa.select(account).with_for_update()))
