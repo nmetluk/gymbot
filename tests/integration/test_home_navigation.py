@@ -18,7 +18,9 @@ from gymbot.storage.schema import (
     work_timer,
     workout,
 )
+from gymbot.telegram.messages import WELCOME
 from gymbot.telegram.poller import Poller
+from gymbot.version import SERVICE_VERSION
 from tests.integration.bot_api import bot_api
 from tests.integration.test_delivery import DeliveryClient
 from tests.integration.test_workouts import rows
@@ -59,6 +61,7 @@ async def home(c):
     await c.click("На главную")
     current, current_id = await c.current()
     assert current_id == identifier
+    assert current.text == f"{WELCOME}\n\nВерсия бота: {SERVICE_VERSION}"
     assert "🏠 На главную" not in labels(current)
     assert (await rows(c.engine, dialog))[0]["state"]["view"] == "main"
 

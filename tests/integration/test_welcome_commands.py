@@ -4,7 +4,7 @@ import pytest
 
 from gymbot.storage.schema import outbox
 from gymbot.telegram.commands import COMMANDS, KNOWN_COMMANDS, register_commands
-from gymbot.telegram.messages import EMPTY_PLAN, INTRODUCTION, MENU, PRIVACY, WELCOME
+from gymbot.telegram.messages import EMPTY_PLAN, INTRODUCTION, PRIVACY, WELCOME
 from gymbot.telegram.transport import UnknownDelivery
 from gymbot.version import SERVICE_VERSION
 from tests.integration.bot_api import bot_api
@@ -12,6 +12,12 @@ from tests.integration.test_delivery import DeliveryClient
 from tests.integration.test_home_navigation import client as client
 
 pytestmark = pytest.mark.asyncio
+
+LEGACY_MENU = (
+    "Главное меню\n"
+    "Начать тренировку\nМои программы\nМои упражнения\n"
+    "История тренировок\nМоя статистика\nНастройки"
+)
 
 
 async def test_registers_four_private_commands_and_verifies_both_languages():
@@ -72,7 +78,7 @@ async def test_uncertain_first_send_recovers_privacy_once(database, legacy):
                     .where(
                         outbox.c.status == "uncertain", outbox.c.card_id.is_not(None)
                     )
-                    .values(text=INTRODUCTION + MENU + "\n\nВерсия бота: 0.7.11")
+                    .values(text=INTRODUCTION + LEGACY_MENU + "\n\nВерсия бота: 0.7.11")
                 )
         await c.restart()
         await c.send("/start")

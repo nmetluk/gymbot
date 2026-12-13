@@ -33,7 +33,11 @@ def finalize(screen, state):
         state["_introduction"] = True
         body = WELCOME + "\n\n" + body.removeprefix(WELCOME_WITH_PRIVACY)
     if state.get("_notice"):
-        body = state["_notice"] + "\n\n" + body
+        notice = state["_notice"] + "\n\n"
+        if state.get("view", "main") == "main":
+            body = WELCOME + "\n\n" + notice + body.removeprefix(WELCOME + "\n\n")
+        else:
+            body = notice + body
     if state.get("_introduction"):
         body = with_introduction(body)
     content = pages(body, limit=4096)

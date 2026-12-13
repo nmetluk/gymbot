@@ -7,7 +7,6 @@ import sqlalchemy as sa
 from aiogram.types import Update
 from sqlalchemy.dialects.postgresql import insert
 
-from gymbot import version
 from gymbot.catalog.dialogue import Catalogue
 from gymbot.catalog.editor import EditorConflict
 from gymbot.catalog.journal import navigation_context
@@ -32,7 +31,7 @@ from gymbot.storage.schema import (
     work_timer,
 )
 from gymbot.telegram.commands import KNOWN_COMMANDS
-from gymbot.telegram.messages import PRIVATE_ONLY, WELCOME
+from gymbot.telegram.messages import PRIVATE_ONLY
 
 # Telegram может переиспользовать ID спустя неделю по своему времени.
 # Получение могло запоздать до 24 ч; ещё сутки запаса покрывают long polling
@@ -426,9 +425,6 @@ class Application:
                             )
                         )
                         if valid_callback:
-                            if not callback and text == "/start":
-                                version_line = f"Версия бота: {version.SERVICE_VERSION}"
-                                screen.text = f"{WELCOME}\n\n{version_line}"
                             if first:
                                 catalogue.state["_introduction"] = True
                             panel = await present(
