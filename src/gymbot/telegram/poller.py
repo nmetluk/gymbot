@@ -5,19 +5,44 @@ import asyncio
 from sqlalchemy import text
 
 from gymbot.safety import Code, Outcome, SafeError, emit, protected
+from gymbot.telegram.acks import Acknowledgements
 
 
 class Poller:
     def __init__(self, application, transport):
         self.application, self.transport = application, transport
+        self.acks = Acknowledgements(transport)
 
     @protected(Code.POLL)
     async def run_once(self):
         offset = await self.application.offset()
-        updates = await self.transport.get_updates(offset)
+        if not self.acks.capacity:
+            emit(Code.POLL, Outcome.RETRY)
+            await self.acks.drain()
+        updates = await self.transport.get_updates(offset, limit=self.acks.capacity)
         received_at = self.application.clock.now()
         for update in updates:
-            await self.application.process_update(update, received_at=received_at)
+            callback = (
+                update.get("callback_query")
+                if isinstance(update, dict)
+                else update.callback_query
+            )
+            try:
+                reason = await self.application.process_update(
+                    update, received_at=received_at
+                )
+            except Exception:
+                if callback:
+                    self.acks.add(
+                        callback["id"] if isinstance(callback, dict) else callback.id,
+                        "error",
+                    )
+                raise
+            if callback:
+                self.acks.add(
+                    callback["id"] if isinstance(callback, dict) else callback.id,
+                    reason,
+                )
         return len(updates)
 
     @protected(Code.POLL)
@@ -42,6 +67,7 @@ class Poller:
                         await asyncio.sleep(1)
                     await asyncio.sleep(0.1)
             finally:
+                await self.acks.drain()
                 await connection.execute(
                     text("SELECT pg_advisory_unlock(:key)"),
                     {"key": self.application.bot_id},

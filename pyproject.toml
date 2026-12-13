@@ -1,6 +1,6 @@
 [project]
 name = "gymbot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Русскоязычный бот для тренировок: домен, PostgreSQL и Telegram"
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -9,6 +9,7 @@ dependencies = [
     "psycopg[binary]>=3.2,<4",
     "regex>=2026.1.15",
     "sqlalchemy[asyncio]>=2.0,<2.1",
+    "tzdata>=2026.6",
 ]
 
 [dependency-groups]

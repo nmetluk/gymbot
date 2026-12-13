@@ -1,0 +1,81 @@
+"""Представления каталога. Текст отправляется без parse_mode, данные не исполняются."""
+
+from dataclasses import dataclass, field
+
+from gymbot.telegram.messages import NOT_READY
+
+
+@dataclass
+class Button:
+    text: str
+    action: str
+    payload: dict = field(default_factory=dict)
+    relaxed: bool = False
+    disabled: bool = False
+
+
+@dataclass
+class Screen:
+    text: str
+    rows: list[list[Button]]
+    editor: object = None
+
+
+def nav(label, state):
+    return Button(label, "navigate", state)
+
+
+def prompt(label, kind, back, **context):
+    return nav(label, {"view": "input", "kind": kind, "back": back, **context})
+
+
+def number_page(values, state):
+    page = max(0, min(int(state.get("page", 0)), max(0, (len(values) - 1) // 8)))
+    state["page"] = page
+    rows = []
+    if page:
+        rows.append(nav("←", dict(state, page=page - 1)))
+    if (page + 1) * 8 < len(values):
+        rows.append(nav("→", dict(state, page=page + 1)))
+    return values[page * 8 : page * 8 + 8], [rows] if rows else []
+
+
+def page_links(state, total):
+    row = []
+    if state["page"]:
+        row.append(nav("←", dict(state, page=state["page"] - 1)))
+    if (state["page"] + 1) * 8 < total:
+        row.append(nav("→", dict(state, page=state["page"] + 1)))
+    return [row] if row else []
+
+
+class Views:
+    def __init__(self, repository, editor, owner):
+        self.repo, self.editor, self.owner = repository, editor, owner
+
+    async def render(self, state):
+        from gymbot.telegram import (
+            views_editor,
+            views_exercises,
+            views_lists,
+            views_main,
+            views_plans,
+            views_settings,
+        )
+
+        modules = {
+            "main": views_main,
+            "programs": views_lists,
+            "exercises": views_lists,
+            "program": views_plans,
+            "add": views_plans,
+            "slot": views_plans,
+            "exercise": views_exercises,
+            "shared": views_exercises,
+            "editor": views_editor,
+            "set_actions": views_editor,
+            "preview": views_editor,
+        }
+        module = modules.get(state.get("view", "main"), views_settings)
+        result = await module.render(self, state)
+        return result or Screen(NOT_READY, [[nav("Назад", {"view": "main"})]])

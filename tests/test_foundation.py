@@ -195,7 +195,7 @@ async def test_real_transport_sends_menu_and_limits_polling():
         "offset": 123,
         "timeout": 25,
         "limit": 100,
-        "allowed_updates": ["message"],
+        "allowed_updates": ["message", "callback_query"],
     }
 
 
