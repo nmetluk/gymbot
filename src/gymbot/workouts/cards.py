@@ -291,6 +291,13 @@ async def prepare(repo, slot_id, *, replace=False, page=None):
         keyboard["inline_keyboard"].append(buttons)
     if keys:
         await repo.c.execute(work_key.insert(), keys)
+    entities = [
+        dict(
+            type="italic",
+            offset=0,
+            length=min(units(slot["name"]), units(view.text.split("\n")[0])),
+        )
+    ]
     await repo.c.execute(
         work_card.update()
         .where(work_card.c.id == panel["id"])
@@ -299,18 +306,23 @@ async def prepare(repo, slot_id, *, replace=False, page=None):
             version=version,
             text=view.text,
             keyboard=keyboard,
-            **({"message_id": None} if replace else {}),
+            entities=entities,
+            **(
+                {
+                    "message_id": None,
+                    "sent_text": None,
+                    "sent_entities": None,
+                    "sent_version": None,
+                }
+                if replace
+                else {}
+            ),
         )
     )
     return dict(
         panel,
-        entities=[
-            dict(
-                type="italic",
-                offset=0,
-                length=min(units(slot["name"]), units(view.text.split("\n")[0])),
-            )
-        ],
+        entities=entities,
+        message_id=None if replace else panel["message_id"],
         generation=generation,
         version=version,
         text=view.text,

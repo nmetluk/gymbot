@@ -86,7 +86,8 @@ outbox = sa.Table(
         "attempts >= 0 AND version > 0 AND delivery_epoch > 0", name="outbox_numbers"
     ),
     sa.CheckConstraint(
-        "status IN ('queued','sending','retry','sent','failed','uncertain')",
+        "status IN ('queued','sending','retry','sent','failed','uncertain',"
+        "'superseded','cancelled','skipped_downtime','suppressed_restore')",
         name="outbox_status",
     ),
     sa.CheckConstraint(
@@ -427,7 +428,9 @@ work_timer = sa.Table(
     sa.Column("due_at", sa.DateTime(timezone=True)),
     sa.Column("status", sa.Text, nullable=False, server_default="cancelled"),
     sa.CheckConstraint(
-        "generation >= 0 AND status IN ('pending','cancelled','sent','expired')",
+        "generation >= 0 AND status IN ('pending','queued','cancelled','sent',"
+        "'expired',"
+        "'uncertain','skipped_downtime','suppressed_restore')",
         name="work_timer_values",
     ),
 )
@@ -540,3 +543,108 @@ work_slot.append_constraint(
         "source_rest IS NULL OR source_rest BETWEEN 0 AND 3600", name="work_source_rest"
     )
 )
+
+# T: lease остаётся у outbox, бюджет общий для процессов одного бота.
+delivery_budget = sa.Table(
+    "delivery_budget",
+    metadata,
+    sa.Column("bot_id", sa.BigInteger, primary_key=True),
+    sa.Column("chat_id", sa.BigInteger, primary_key=True),  # 0 = общий бюджет бота
+    sa.Column("next_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("paused_until", sa.DateTime(timezone=True), nullable=False),
+)
+delivery_progress = sa.Table(
+    "delivery_progress",
+    metadata,
+    sa.Column(
+        "workout_id", UUID(as_uuid=True), sa.ForeignKey("workout.id"), primary_key=True
+    ),
+    sa.Column("bot_id", sa.BigInteger, nullable=False),
+    sa.Column("chat_id", sa.BigInteger, nullable=False),
+    sa.Column("message_id", sa.BigInteger),
+    sa.Column("version", sa.Integer, nullable=False, server_default="1"),
+    sa.Column("delivered", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("total", sa.Integer, nullable=False),
+    sa.Column("last_report_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("text", sa.Text, nullable=False),
+    sa.CheckConstraint(
+        "version > 0 AND delivered >= 0 AND total > 0", name="progress_values"
+    ),
+)
+notification_key = sa.Table(
+    "notification_key",
+    metadata,
+    sa.Column("token", sa.Text, primary_key=True),
+    sa.Column(
+        "owner_id", UUID(as_uuid=True), sa.ForeignKey("account.id"), nullable=False
+    ),
+    sa.Column("workout_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("outbox_id", sa.BigInteger, sa.ForeignKey("outbox.id"), nullable=False),
+    sa.Column("chat_id", sa.BigInteger, nullable=False),
+    sa.Column("message_id", sa.BigInteger),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "workout_id"], ["workout.owner_id", "workout.id"]
+    ),
+)
+for table in (card, work_card):
+    table.append_column(sa.Column("sent_text", sa.Text))
+    table.append_column(sa.Column("sent_entities", JSONB))
+    table.append_column(sa.Column("sent_version", sa.Integer))
+work_card.append_column(sa.Column("entities", JSONB))
+outbox.append_column(
+    sa.Column("kind", sa.Text, nullable=False, server_default="message")
+)
+outbox.append_column(
+    sa.Column(
+        "workout_id",
+        UUID(as_uuid=True),
+        sa.ForeignKey("workout.id", name="outbox_workout_fk"),
+    )
+)
+outbox.append_column(sa.Column("timer_generation", sa.BigInteger))
+outbox.append_column(sa.Column("target_message_id", sa.BigInteger))
+outbox.append_column(
+    sa.Column("force_text", sa.Boolean, nullable=False, server_default="false")
+)
+outbox.append_column(
+    sa.Column(
+        "progress_id",
+        UUID(as_uuid=True),
+        sa.ForeignKey("delivery_progress.workout_id", name="outbox_progress_fk"),
+    )
+)
+outbox.append_constraint(
+    sa.CheckConstraint(
+        "kind IN ('message','card','summary','timer','progress')", name="outbox_kind"
+    )
+)
+sa.Index("outbox_workout", outbox.c.workout_id, outbox.c.status)
+work_timer.append_column(sa.Column("bot_id", sa.BigInteger))
+work_timer.append_column(
+    sa.Column("delivery_epoch", sa.Integer, nullable=False, server_default="1")
+)
+sa.Index(
+    "timer_due",
+    work_timer.c.bot_id,
+    work_timer.c.due_at,
+    postgresql_where=work_timer.c.status == "pending",
+)
+
+for field in ("card_id", "work_card_id", "progress_id"):
+    sa.Index(
+        "outbox_pending_" + field,
+        getattr(outbox.c, field),
+        postgresql_where=sa.and_(
+            outbox.c.status.in_(["queued", "retry"]),
+            getattr(outbox.c, field).is_not(None),
+        ),
+    )
+
+for field in ("card_id", "work_card_id", "progress_id"):
+    sa.Index(
+        "outbox_binding_" + field,
+        getattr(outbox.c, field),
+        outbox.c.card_generation,
+        outbox.c.status,
+        postgresql_where=getattr(outbox.c, field).is_not(None),
+    )

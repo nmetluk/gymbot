@@ -59,6 +59,7 @@ async def execute(command):
     settings = Settings.from_env(live=live)
     engine = make_engine(settings.database_url)
     bot = None
+    worker = None
     try:
         if command == "migrate":
             await upgrade(engine)
@@ -75,10 +76,15 @@ async def execute(command):
             await Poller(application, transport).run()
         elif command == "worker":
             worker = Worker(engine, settings.bot_id, transport)
+            await worker.start()
             while True:
-                await worker.run_once()
-                await asyncio.sleep(0.2)
+                if not await worker.run_once():
+                    if worker.fenced:
+                        raise RuntimeError("delivery_epoch_or_session_changed")
+                    await asyncio.sleep(0.05)
     finally:
+        if worker is not None:
+            await worker.close()
         if bot is not None:
             await bot.session.close()
         await engine.dispose()

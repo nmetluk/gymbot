@@ -36,9 +36,13 @@ async def bot_api():
                 json.loads(data["reply_markup"]) if "reply_markup" in data else None
             )
             entities = json.loads(data["entities"]) if "entities" in data else None
+            previous = api.messages.get((chat, identifier))
+            value = data.get("text", previous.text if previous else "")
+            if method == "editMessageReplyMarkup" and previous:
+                entities = previous.entities
             outgoing = Outgoing(
                 chat,
-                data["text"],
+                value,
                 keyboard=keyboard,
                 message_id=identifier,
                 entities=entities,
@@ -49,7 +53,7 @@ async def bot_api():
                 "message_id": identifier,
                 "date": 1800000000,
                 "chat": {"id": chat, "type": "private"},
-                "text": data["text"],
+                "text": value,
             }
         return web.json_response({"ok": True, "result": result})
 

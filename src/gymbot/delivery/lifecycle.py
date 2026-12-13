@@ -1,0 +1,97 @@
+"""Живой sender узнаётся по сессионной блокировке, не по ходу часов.
+
+Общая блокировка разрешает несколько sender одной эпохи. Первый получает
+исключительную до восстановления, затем понижает её до общей. При смерти
+процесса PostgreSQL освобождает соединение и следующий старт видит простой.
+"""
+
+import hashlib
+
+import psycopg
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+
+from gymbot.storage.schema import poll_cursor
+
+
+class SenderLifecycle:
+    def __init__(self, engine, bot_id):
+        self.engine, self.bot_id = engine, bot_id
+        self.connection = None
+        self.epoch = None
+        self.key = None
+        self.backend_pid = None
+        self.cold = False
+        self.fenced = False
+
+    async def start(self):
+        async with self.engine.begin() as c:
+            await c.execute(
+                insert(poll_cursor).values(bot_id=self.bot_id).on_conflict_do_nothing()
+            )
+            self.epoch = await c.scalar(
+                sa.select(poll_cursor.c.delivery_epoch).where(
+                    poll_cursor.c.bot_id == self.bot_id
+                )
+            )
+            schema = await c.scalar(sa.text("SELECT current_schema()"))
+        digest = hashlib.sha256(
+            f"gymbot:sender:{schema}:{self.bot_id}:{self.epoch}".encode()
+        ).digest()
+        self.key = -1 - (int.from_bytes(digest[:8], "big") & (2**63 - 1))
+        # Отдельная libpq-сессия не занимает checkout пула бизнес-транзакций.
+        url = self.engine.url.set(drivername="postgresql").render_as_string(
+            hide_password=False
+        )
+        self.connection = await psycopg.AsyncConnection.connect(
+            url, autocommit=True, connect_timeout=5
+        )
+        cursor = await self.connection.execute(
+            "SELECT pg_backend_pid(),pg_try_advisory_lock(%s)", (self.key,)
+        )
+        self.backend_pid, self.cold = await cursor.fetchone()
+        if not self.cold:
+            await self.connection.execute(
+                "SELECT pg_advisory_lock_shared(%s)", (self.key,)
+            )
+        return self.cold
+
+    async def ready(self):
+        if self.cold:
+            await self.connection.execute(
+                "SELECT pg_advisory_lock_shared(%s)", (self.key,)
+            )
+            await self.connection.execute("SELECT pg_advisory_unlock(%s)", (self.key,))
+
+    async def active(self):
+        if self.fenced:
+            return False
+        if self.connection is None or self.connection.closed:
+            self.fenced = True
+            return False
+        try:
+            cursor = await self.connection.execute("SELECT pg_backend_pid()")
+            backend = (await cursor.fetchone())[0]
+            async with self.engine.connect() as c:
+                current = await c.scalar(
+                    sa.select(poll_cursor.c.delivery_epoch).where(
+                        poll_cursor.c.bot_id == self.bot_id
+                    )
+                )
+            if backend != self.backend_pid or current != self.epoch:
+                self.fenced = True
+        except Exception:
+            self.fenced = True
+        return not self.fenced
+
+    async def close(self):
+        self.fenced = True
+        if self.connection is not None:
+            await self.connection.close()
+            self.connection = None
+
+    def __del__(self):
+        # Защита одношаговых встраиваний/tests. CLI закрывает сессию явно.
+        connection = getattr(self, "connection", None)
+        if connection is not None and not connection.closed:
+            connection.pgconn.finish()

@@ -249,6 +249,7 @@ class WorkoutViews:
                     ]
                 )
             rows += [
+                [button("Остановить таймер", "stop_timer", **context)],
                 [button("+ Упражнение", "extra_exercise", **context)],
                 [button("Прервать", "interrupt_prompt", **context)],
                 [nav("Главное меню", {"view": "main"})],
@@ -384,6 +385,13 @@ class WorkoutViews:
             return Screen(
                 f"{slot['position']}. {slot['name']}: действия",
                 [
+                    [
+                        button(
+                            "Остановить таймер",
+                            "stop_timer",
+                            workout_id=str(work["id"]),
+                        )
+                    ],
                     [
                         button("Исправить значение", "correct_picker", **context),
                         button("Снять отметку", "undo", **context),

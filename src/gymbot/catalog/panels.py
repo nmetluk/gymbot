@@ -8,11 +8,16 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.catalog.repository import CatalogError
-from gymbot.storage.schema import action_key, card, dialog, draft_session
+from gymbot.storage.schema import action_key, card, dialog, draft_session, outbox
+from gymbot.telegram.messages import INTRODUCTION
 from gymbot.telegram.text_pages import caption
 
 
 async def resolve(connection, callback, owner_id):
+    if callback.data and callback.data.startswith("v1.t."):
+        from gymbot.delivery.timers import resolve as resolve_timer
+
+        return await resolve_timer(connection, callback, owner_id)
     if callback.data and callback.data.startswith("v1.w."):
         from gymbot.workouts.cards import resolve as resolve_work
 
@@ -97,6 +102,39 @@ async def present(connection, owner, screen):
         .mappings()
         .one()
     )
+    if panel["message_id"] is None:
+        uncertain = await connection.scalar(
+            sa.select(outbox.c.id)
+            .where(
+                outbox.c.card_id == panel["id"],
+                outbox.c.card_generation == panel["generation"],
+                outbox.c.status == "uncertain",
+            )
+            .limit(1)
+        )
+        if uncertain:
+            unseen_intro = await connection.scalar(
+                sa.select(outbox.c.id)
+                .where(
+                    outbox.c.card_id == panel["id"],
+                    outbox.c.text.startswith(INTRODUCTION),
+                    outbox.c.status == "uncertain",
+                )
+                .limit(1)
+            )
+            panel = dict(panel, generation=panel["generation"] + 1)
+            await connection.execute(
+                card.update()
+                .where(card.c.id == panel["id"])
+                .values(
+                    generation=panel["generation"],
+                    sent_text=None,
+                    sent_entities=None,
+                    sent_version=None,
+                )
+            )
+            if unseen_intro and not screen.text.startswith(INTRODUCTION):
+                screen.text = INTRODUCTION + screen.text
     version = panel["version"] + 1
     # Строгие ключи относятся только к текущей версии; relaxed живут ровно
     # до закрытия того же редактора и переиспользуются при его перерисовке.

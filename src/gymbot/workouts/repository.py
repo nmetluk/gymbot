@@ -13,6 +13,7 @@ from gymbot.catalog.repository import CatalogError, Repository
 from gymbot.domain import Field, recognize_result, validate_field
 from gymbot.storage.schema import (
     exercise,
+    outbox,
     program,
     work_change,
     work_revision,
@@ -35,6 +36,7 @@ class Workouts:
         self.dirty = set()
         self.closed = None
         self.changed = None
+        self.timer_events = []
 
     async def one(self, statement):
         return (await self.c.execute(statement)).mappings().first()
@@ -226,8 +228,22 @@ class Workouts:
         ):
             raise CatalogError("Сначала вернитесь к этому упражнению.")
 
-    async def timer(self, work, source=None, rest=0):
+    async def timer(self, work, source=None, rest=0, reason="credited"):
+        previous = await self.one(
+            sa.select(work_timer)
+            .where(work_timer.c.workout_id == work["id"])
+            .with_for_update()
+        )
         await self.c.execute(
+            outbox.update()
+            .where(
+                outbox.c.workout_id == work["id"],
+                outbox.c.kind == "timer",
+                outbox.c.status.in_(["queued", "retry"]),
+            )
+            .values(status="cancelled")
+        )
+        generation = await self.c.scalar(
             work_timer.update()
             .where(work_timer.c.workout_id == work["id"])
             .values(
@@ -235,6 +251,24 @@ class Workouts:
                 source_set_id=source,
                 status="pending" if rest else "cancelled",
                 due_at=self.now + timedelta(seconds=rest) if rest else None,
+            )
+            .returning(work_timer.c.generation)
+        )
+        self.timer_events.append(
+            dict(
+                kind="cancelled"
+                if not rest
+                else (
+                    "replaced"
+                    if previous["status"] in ("pending", "queued")
+                    else "assigned"
+                ),
+                generation=generation,
+                due_at=(self.now + timedelta(seconds=rest)).isoformat()
+                if rest
+                else None,
+                source_set_id=str(source) if source else None,
+                reason=reason,
             )
         )
 
@@ -353,7 +387,20 @@ class Workouts:
             .values(current_slot_id=next_id)
         )
 
+    async def stop_timer(self, work):
+        await self.timer(work, reason="manual_stop")
+        await self.record(work, "timer_stopped")
+
     async def finish(self, work, status):
+        await self.c.execute(
+            outbox.update()
+            .where(
+                outbox.c.workout_id == work["id"],
+                outbox.c.kind.in_(["card", "timer", "progress"]),
+                outbox.c.status.in_(["queued", "retry"]),
+            )
+            .values(status="cancelled")
+        )
         if status == "interrupted":
             await self.record(work, "interrupted")
         await self.c.execute(
@@ -361,7 +408,7 @@ class Workouts:
             .where(workout.c.id == work["id"])
             .values(status=status, ended_at=self.now, current_slot_id=None)
         )
-        await self.timer(work)
+        await self.timer(work, reason="workout_closed")
         for slot in await self.slots(work):
             await self.touch(slot["id"])
         self.closed = work["id"]
@@ -589,6 +636,6 @@ class Workouts:
             )
         )
         if source == item["id"]:
-            await self.timer(work)
+            await self.timer(work, reason="source_unmarked")
         await self.record(work, "unmarked")
         await self.touch(slot["id"])
