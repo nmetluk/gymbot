@@ -780,3 +780,133 @@ async def test_real_pg_cli_encoded_password_backup_and_restore(database, tmp_pat
             ):
                 await conn.execute(sa.text(f'DROP OWNED BY "{role}"'))
                 await conn.execute(sa.text(f'DROP ROLE "{role}"'))
+
+
+async def test_live_work_card_precedes_auxiliary_hub_and_other_card_stays_valid(
+    database,
+):
+    from gymbot.storage.schema import work_card, work_slot
+
+    c = DeliveryClient(database)
+    await c.build((("15", "12"), ("10", "5")))
+    await c.launch()
+    b = await c.position_button(2, "→ 1.")
+    c.autoflush = False
+    await c.press(1, "→ 1.")
+    sent = len(c.transport.sent)
+    c.clock.advance()
+    assert await c.worker.run_once()
+    first = c.transport.sent[sent]
+    assert "Упражнение 1 из 2" in first.text and "→ 2. 12" in first.text
+    # Реальный выданный ключ независимой Б не инвалидирован правкой А.
+    assert await c.application.process_update(c.callback(*b)) == "workout.credit"
+    # Вспомогательный хаб тоже получает ограниченное ожидание внутри чата.
+    from datetime import timedelta
+
+    c.clock.value += timedelta(seconds=31)
+    before = len(c.transport.sent)
+    assert await c.worker.run_once()
+    assert "Осталось 2" in c.transport.sent[before].text
+    async with database.connect() as conn:
+        slots = (
+            (await conn.execute(sa.select(work_slot).order_by(work_slot.c.position)))
+            .mappings()
+            .all()
+        )
+        assert [s["next_no"] for s in slots] == [2, 2]
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(work_card)) == 2
+    c.autoflush = True
+    await c.flush()
+
+
+async def test_chat_fairness_with_100_continuous_known_edits(database):
+    from datetime import timedelta
+
+    from gymbot.delivery.worker import Worker
+    from gymbot.storage.schema import delivery_budget
+    from gymbot.telegram.transport import MemoryTransport
+
+    c = DeliveryClient(database)
+    c.autoflush = False
+    await c.send("/start")
+    original = (await rows(database, event))[0]
+    now = c.clock.now()
+    base = dict(event_id=original["id"], bot_id=999, delivery_epoch=1, available_at=now)
+    async with database.begin() as conn:
+        await conn.execute(outbox.update().values(status="cancelled"))
+        await conn.execute(
+            outbox.insert(),
+            [
+                dict(
+                    base,
+                    semantic_key=f"fair-edit:{i}",
+                    chat_id=10001 + i,
+                    target_message_id=1,
+                    text="Синтетическая правка",
+                )
+                for i in range(100)
+            ],
+        )
+        await conn.execute(
+            delivery_budget.insert(),
+            [
+                dict(
+                    bot_id=999,
+                    chat_id=10001 + i,
+                    next_at=now - timedelta(seconds=1),
+                    paused_until=now - timedelta(seconds=1),
+                )
+                for i in range(100)
+            ],
+        )
+        await conn.execute(
+            delivery_budget.insert().values(
+                bot_id=999,
+                chat_id=202,
+                next_at=now - timedelta(days=1),
+                paused_until=now - timedelta(days=1),
+            )
+        )
+        await conn.execute(
+            outbox.insert().values(
+                **base, semantic_key="fair-new:0", chat_id=202, text="Новый ответ"
+            )
+        )
+    transport = MemoryTransport()
+    worker = Worker(database, 999, transport, c.clock)
+    try:
+        assert await worker.run_once()
+        assert transport.sent[-1].chat_id == 202  # не скрыт за LIMIT100.
+        async with database.begin() as conn:
+            await conn.execute(
+                outbox.insert().values(
+                    **base,
+                    semantic_key="fair-new:1",
+                    chat_id=202,
+                    text="Следующий ответ",
+                )
+            )
+        for step in range(101):
+            c.clock.value += timedelta(milliseconds=50)
+            if not await worker.run_once():
+                continue
+            message = transport.sent[-1]
+            if message.chat_id == 202:
+                break
+            # Конкурирующие чаты продолжают выдавать edit, очередь не иссякает.
+            async with database.begin() as conn:
+                await conn.execute(
+                    outbox.insert().values(
+                        **dict(base, available_at=c.clock.now()),
+                        semantic_key=f"fair-repeat:{step}",
+                        chat_id=message.chat_id,
+                        target_message_id=1,
+                        text="Ещё правка",
+                    )
+                )
+        else:
+            pytest.fail("Доступный ответ голодает за непрерывными edit")
+        assert transport.sent[-1].text == "Следующий ответ"
+        assert 1 <= step <= 100
+    finally:
+        await worker.close()

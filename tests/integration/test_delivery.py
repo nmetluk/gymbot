@@ -616,8 +616,6 @@ async def test_lost_edit_lease_and_late_response_repaint_latest(database):
     c.autoflush = False
     await c.press(1, "→ 1.")
     c.clock.advance()
-    assert await c.worker.run_once()  # хаб
-    c.clock.advance()
     old_worker = c.worker
     claimed = await old_worker._claim()
     assert claimed["kind"] == "card" and claimed["target_message_id"]
@@ -625,8 +623,8 @@ async def test_lost_edit_lease_and_late_response_repaint_latest(database):
     c.clock.value += timedelta(seconds=31)
     restarted = Worker(database, 999, c.transport, c.clock)
     await restarted.start()
-    assert await restarted.run_once()
     c.worker = restarted
+    await c.flush()  # Восстановлены и рабочая карточка, и ожидавший старый хаб.
     await c.press(1, "→ 2.")
     await c.flush()
     assert "→ 3. 10" in (await c.position(1))[0].text
@@ -677,8 +675,6 @@ async def test_unknown_edit_retries_current_frame_not_old_payload(database):
     c.transport.send = uncertain_edit
     c.autoflush = False
     await c.press(1, "→ 1.")
-    c.clock.advance()
-    assert await c.worker.run_once()
     c.clock.advance()
     assert await c.worker.run_once()
     assert failed
@@ -1064,6 +1060,8 @@ async def test_coalescing_keeps_full_repaint_after_late_edit(database):
     await c.launch()
     c.autoflush = False
     await c.press(1, "→ 1.")
+    c.clock.advance()
+    assert await c.worker.run_once()  # Рабочая карточка перед вспомогательным хабом.
     c.clock.advance()
     old_worker = c.worker
     claim = await old_worker._claim()

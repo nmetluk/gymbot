@@ -31,6 +31,7 @@ from gymbot.storage.schema import (
     plan_set,
     plan_slot,
     program,
+    work_card,
     work_revision,
     work_set,
     work_slot,
@@ -158,11 +159,13 @@ def callback(update_id, user, token, message_id):
     }
 
 
-def button(transport, user, label, *, position=False):
+def button(transport, user, label, *, position=None):
     # Берётся именно уже выданная кнопка, а не ключ из таблицы БД.
     matches = []
     for (chat, identifier), message in transport.messages.items():
         if chat != user or not message.keyboard:
+            continue
+        if position is not None and f"Упражнение {position} из " not in message.text:
             continue
         for row in message.keyboard["inline_keyboard"]:
             for item in row:
@@ -176,7 +179,7 @@ def button(transport, user, label, *, position=False):
 async def seed(engine, users, sets):
     async with engine.begin() as c:
         for i in range(users):
-            owner, exercise_id, program_id, slot = [uuid4() for _ in range(4)]
+            owner, program_id = uuid4(), uuid4()
             await c.execute(
                 account.insert().values(
                     id=owner,
@@ -186,38 +189,45 @@ async def seed(engine, users, sets):
                 )
             )
             await c.execute(
-                exercise.insert().values(
-                    id=exercise_id, owner_id=owner, number=1, name="Синтетика"
-                )
-            )
-            await c.execute(
                 program.insert().values(
                     id=program_id, owner_id=owner, number=1, name="Нагрузка"
                 )
             )
-            await c.execute(
-                plan_slot.insert().values(
-                    id=slot,
-                    owner_id=owner,
-                    program_id=program_id,
-                    exercise_id=exercise_id,
-                    position=1,
-                    rest=0,
-                )
-            )
-            await c.execute(
-                plan_set.insert(),
-                [
-                    dict(
-                        id=uuid4(),
+            positions = min(2, sets)
+            for position in range(1, positions + 1):
+                exercise_id, slot = uuid4(), uuid4()
+                await c.execute(
+                    exercise.insert().values(
+                        id=exercise_id,
                         owner_id=owner,
-                        slot_id=slot,
-                        position=j + 1,
-                        raw="10",
+                        number=position,
+                        name="Синтетика " + str(position),
                     )
-                    for j in range(sets)
-                ],
-            )
+                )
+                await c.execute(
+                    plan_slot.insert().values(
+                        id=slot,
+                        owner_id=owner,
+                        program_id=program_id,
+                        exercise_id=exercise_id,
+                        position=position,
+                        rest=0,
+                    )
+                )
+                count = (sets + positions - position) // positions
+                await c.execute(
+                    plan_set.insert(),
+                    [
+                        dict(
+                            id=uuid4(),
+                            owner_id=owner,
+                            slot_id=slot,
+                            position=j + 1,
+                            raw="10",
+                        )
+                        for j in range(count)
+                    ],
+                )
 
 
 async def run(engine, mode, users=100, sets=60, seconds=600):
@@ -318,6 +328,24 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
                 for i in range(users):
                     enqueue(10001 + i, text, label)
                 await settled()
+            positions = min(2, sets)
+            # Все занятия и обе независимые карточки доставлены до начала окна.
+            async with engine.connect() as c:
+                active = await c.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(workout)
+                    .where(
+                        workout.c.status == "active", workout.c.pending_count == sets
+                    )
+                )
+            assert active == users
+            visible = {
+                (10001 + i, position): button(
+                    transport, 10001 + i, "→ ", position=position
+                )
+                for i in range(users)
+                for position in range(1, positions + 1)
+            }
             start_index = len(records.records)
             deliveries.clear()
             start = perf_counter()
@@ -325,21 +353,34 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
             tasks.append(asyncio.create_task(sampling()))
             emission_lag = []
             total = users * sets
+            offered_count = 0
             for index in range(total):
                 due = start + index * seconds / total
                 await asyncio.sleep(max(0, due - perf_counter()))
                 emission_lag.append((perf_counter() - due) * 1000)
-                user, number = 10001 + index % users, index // users + 1
+                user = 10001 + index % users
+                position = (index // users) % positions + 1
                 try:
-                    payload = enqueue(user, label=f"→ {number}.")
-                    if mode == "retry" and index % 10 == 0:
-                        transport.updates.append(payload)
-                    if mode == "retry" and index % 100 == 0:
-                        sequence += 1
-                        transport.updates.append(dict(payload, update_id=sequence))
-                        transport.offered[sequence] = perf_counter()
+                    visible[user, position] = button(
+                        transport, user, "→ ", position=position
+                    )
                 except RuntimeError:
                     errors.append("delivered_button_missing")
+                # Даже при задержке выдачи предъявляем настоящий ранее видимый ключ.
+                # Полученный stale — отказ нагрузки, а не скрытый пропуск/ожидание.
+                sequence += 1
+                payload = callback(sequence, user, *visible[user, position])
+                transport.offered[sequence] = perf_counter()
+                transport.updates.append(payload)
+                offered_count += 1
+                if mode == "retry" and index % 10 == 0:
+                    transport.updates.append(payload)
+                    offered_count += 1
+                if mode == "retry" and index % 100 == 0:
+                    sequence += 1
+                    transport.updates.append(dict(payload, update_id=sequence))
+                    transport.offered[sequence] = perf_counter()
+                    offered_count += 1
             await asyncio.sleep(max(0, start + seconds - perf_counter()))
             window = perf_counter() - start
             await settled(120)
@@ -363,9 +404,14 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
         jobs = (
             (
                 await c.execute(
-                    sa.select(outbox, event.c.correlation_id).join(
-                        event, outbox.c.event_id == event.c.id
+                    sa.select(
+                        outbox,
+                        event.c.correlation_id,
+                        event.c.context,
+                        work_card.c.slot_id.label("delivered_slot_id"),
                     )
+                    .join(event, outbox.c.event_id == event.c.id)
+                    .outerjoin(work_card, work_card.c.id == outbox.c.work_card_id)
                 )
             )
             .mappings()
@@ -420,7 +466,11 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
     delays = []
     for job in jobs:
         entry = accepted.get(str(job["correlation_id"]))
-        if entry is None or not job["work_card_id"]:
+        if (
+            entry is None
+            or not job["work_card_id"]
+            or str(job["delivered_slot_id"]) != job["context"].get("slot_id")
+        ):
             continue
         # materialize может обновить version задания. Исходная версия — в semantic_key.
         version = int(job["semantic_key"].rsplit(":", 1)[1])
@@ -442,6 +492,10 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
         users=users,
         sets_per_user=sets,
         offered_unique=total,
+        positions_per_workout=positions,
+        actually_offered=offered_count,
+        received_requests=len(commits),
+        timing_complete=len(accepted) == total and len(commits) == offered_count,
         window_seconds=round(window, 3),
         drain_seconds=round(drain, 3),
         ingress_commit_ms=percentiles(duration),
@@ -484,6 +538,10 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
     )
     report["passed"] = (
         len(accepted) == total
+        and report["actually_offered"]
+        == total
+        + (math.ceil(total / 10) + math.ceil(total / 100) if mode == "retry" else 0)
+        and len(commits) == offered_count
         and facts == total
         and all_facts == revisions == total
         and states == {"completed": users}
