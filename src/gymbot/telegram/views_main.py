@@ -1,7 +1,8 @@
 """Представления каталога: main."""
 
+from gymbot import version
 from gymbot.telegram.catalog_ui import Button, Screen, nav
-from gymbot.telegram.messages import MENU
+from gymbot.telegram.messages import WELCOME
 
 
 async def render(self, state):
@@ -33,4 +34,4 @@ async def render(self, state):
                     )
                 ],
             )
-        return Screen(MENU, rows)
+        return Screen(f"{WELCOME}\n\nВерсия бота: {version.SERVICE_VERSION}", rows)
