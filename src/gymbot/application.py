@@ -438,7 +438,13 @@ class Application:
                                 owner,
                                 screen,
                                 finalize=catalogue.finalize,
-                                replace=reason == "start",
+                                replace=reason == "start"
+                                or (
+                                    reason == "workout.prompt"
+                                    and action
+                                    in {"w_actions", "w_skip_prompt", "w_add_prompt"}
+                                    and callback.data.startswith("v1.w.")
+                                ),
                             )
                             response = screen.text
                             show_menu = reason == "start"

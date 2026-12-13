@@ -1,4 +1,4 @@
 """Версии исполняемого сервиса и требуемой структуры БД."""
 
-SERVICE_VERSION = "0.7.21"
+SERVICE_VERSION = "0.7.22"
 DATABASE_REVISION = "0010_bot_cleanup"

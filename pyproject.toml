@@ -1,6 +1,6 @@
 [project]
 name = "gymbot"
-version = "0.7.21"
+version = "0.7.22"
 description = "Русскоязычный бот для тренировок: домен, PostgreSQL и Telegram"
 requires-python = ">=3.13,<3.14"
 dependencies = [
