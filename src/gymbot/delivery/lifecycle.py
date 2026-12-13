@@ -11,6 +11,7 @@ import hashlib
 
 import psycopg
 import sqlalchemy as sa
+from psycopg import sql
 from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.storage.schema import poll_cursor
@@ -26,6 +27,7 @@ class SenderLifecycle:
         self.send_key = None
         self.send_owned = False
         self.backend_pid = None
+        self.schema = None
         self.cold = False
         self.fenced = False
 
@@ -40,6 +42,7 @@ class SenderLifecycle:
                 )
             )
             schema = await c.scalar(sa.text("SELECT current_schema()"))
+            self.schema = schema
         digest = hashlib.sha256(
             f"gymbot:sender:{schema}:{self.bot_id}:{self.epoch}".encode()
         ).digest()
@@ -85,16 +88,28 @@ class SenderLifecycle:
         if self.connection is None or self.connection.closed:
             self.fenced = True
             return False
+        connection = self.connection
         try:
-            cursor = await self.connection.execute("SELECT pg_backend_pid()")
-            backend = (await cursor.fetchone())[0]
             async with self.engine.connect() as c:
                 current = await c.scalar(
                     sa.select(poll_cursor.c.delivery_epoch).where(
                         poll_cursor.c.bot_id == self.bot_id
                     )
                 )
-            if backend != self.backend_pid or current != self.epoch:
+            if current != self.epoch:
+                self.fenced = True
+                return False
+            # Последний SQL-await перед transport — на самой guard-сессии,
+            # после закрытия engine-транзакции. Проверяем epoch и backend вместе.
+            cursor = await connection.execute(
+                sql.SQL(
+                    "SELECT pg_backend_pid(),delivery_epoch FROM {}.poll_cursor "
+                    "WHERE bot_id=%s"
+                ).format(sql.Identifier(self.schema)),
+                (self.bot_id,),
+            )
+            row = await cursor.fetchone()
+            if row is None or row != (self.backend_pid, self.epoch):
                 self.fenced = True
         except Exception:
             self.fenced = True

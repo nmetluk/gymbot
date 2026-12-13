@@ -1,6 +1,7 @@
 """GYM-012: межпроцессные регрессии аудита, отмена и владение отправкой."""
 
 import asyncio
+import inspect
 import multiprocessing
 import os
 import time
@@ -8,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from gymbot.__main__ import synthetic_update
 from gymbot.application import Application
@@ -432,3 +434,72 @@ async def test_known_429_cancel_keeps_correlated_finish_log(database, capsys):
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await worker.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disconnect", ["client", "database"])
+async def test_loss_while_pool_epoch_read_pending(database, monkeypatch, disconnect):
+    await seed(database)
+
+    class Clock:
+        value = datetime.now(UTC)
+
+        def now(self):
+            return self.value
+
+    clock = Clock()
+    old_wire = MemoryTransport()
+    new_wire = MemoryTransport(outcomes=[TemporaryRefusal(60)])
+    old, new = (
+        Worker(database, BOT, old_wire, clock),
+        Worker(database, BOT, new_wire, clock),
+    )
+    await old.start()
+    await new.start()
+    epoch_read, release = asyncio.Event(), asyncio.Event()
+    real = AsyncConnection.scalar
+
+    async def hold(conn, statement, *args, **kwargs):
+        if (
+            asyncio.current_task() is old_task
+            and "poll_cursor.delivery_epoch" in str(statement)
+            and any(f.function == "_deliver" for f in inspect.stack())
+        ):
+            epoch_read.set()
+            await release.wait()
+        return await real(conn, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncConnection, "scalar", hold)
+    old_task = asyncio.create_task(old.run_once())
+    try:
+        # Final pre-HTTP permission check has verified the guard backend but
+        # must still get the epoch from the independent business connection.
+        await asyncio.wait_for(epoch_read.wait(), 4)
+        if disconnect == "client":
+            await old.lifecycle.connection.close()
+        else:
+            # Only the PID allocated to this test-owned worker.
+            async with database.begin() as conn:
+                stopped = await conn.scalar(
+                    sa.select(
+                        sa.func.pg_terminate_backend(old.lifecycle.backend_pid, 2000)
+                    )
+                )
+                assert stopped
+        clock.value += timedelta(seconds=2)
+        assert await asyncio.wait_for(new.run_once(), 4)
+        async with database.connect() as conn:
+            until = await conn.scalar(
+                sa.select(delivery_budget.c.paused_until).where(
+                    delivery_budget.c.chat_id == 0, delivery_budget.c.bot_id == BOT
+                )
+            )
+        assert until >= clock.now() + timedelta(seconds=60)
+        release.set()
+        await asyncio.wait_for(old_task, 4)
+        assert not old_wire.sent
+    finally:
+        release.set()
+        await asyncio.gather(old_task, return_exceptions=True)
+        await old.close()
+        await new.close()
