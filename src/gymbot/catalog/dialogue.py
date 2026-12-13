@@ -11,7 +11,13 @@ from gymbot.domain import Field, validate_field
 from gymbot.reports.dialogue import Reports
 from gymbot.storage.schema import account, exercise, plan_slot, program
 from gymbot.telegram.button_labels import menu_action
-from gymbot.telegram.catalog_ui import Button, Views, home_link, is_home_link
+from gymbot.telegram.catalog_ui import (
+    Button,
+    Views,
+    home_link,
+    is_home_link,
+    is_training_preview,
+)
 from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.workouts.dialogue import WorkoutDialogue
 
@@ -148,6 +154,11 @@ class Catalogue:
             self.erase_requested = True
             return "account.deleted"
         if action == "navigate":
+            if is_training_preview(self.state) and data.get("target", {}).get(
+                "view"
+            ) not in {"main", "programs", "program"}:
+                # На доставленной до обновления клавиатуре ещё есть кнопки редактора.
+                raise CatalogError("Для редактирования откройте «Мои программы».")
             if (
                 self.state.get("view") == "editor_busy"
                 and not self.state.get("proposed_add")

@@ -5,6 +5,7 @@ from gymbot.telegram.catalog_ui import (
     Button,
     Screen,
     format_exercise_heading,
+    is_training_preview,
     nav,
     page_links,
     prompt,
@@ -34,30 +35,28 @@ async def render(self, state):
             plan["id"], state.get("page", 0)
         )
         navigation = page_links(state, total)
-        lines = [
-            f"№{plan['number']}. {plan['name']}",
-            f"Упражнений: {total}. Версия {plan['version']}",
-        ]
-        rows = []
-        for slot in page:
-            label = slot_label(slot)
-            lines.append(label)
-            rows.append(
-                [
-                    nav(
-                        label,
-                        {
-                            "view": "slot",
-                            "id": str(slot["id"]),
-                            "back": dict(state),
-                        },
-                    )
-                ]
-            )
         context = {
             "program_id": str(plan["id"]),
             "expected_program": plan["version"],
         }
+        start = Button("Начать тренировку", "start_program", context)
+        back = nav("Назад", state.get("back", {"view": "programs"}))
+        summaries = [slot_label(slot) for slot in page]
+        if is_training_preview(state):
+            lines = [plan["name"], f"Упражнений: {total}", *summaries]
+            if not total:
+                lines.append("Добавьте упражнение и подходы в разделе «Мои программы».")
+            return Screen("\n".join(lines), navigation + [[start], [back]])
+
+        lines = [
+            f"№{plan['number']}. {plan['name']}",
+            f"Упражнений: {total}. Версия {plan['version']}",
+            *summaries,
+        ]
+        rows = [
+            [nav(label, {"view": "slot", "id": str(slot["id"]), "back": dict(state)})]
+            for slot, label in zip(page, summaries, strict=True)
+        ]
         rows += navigation + [
             [
                 nav(
@@ -71,7 +70,7 @@ async def render(self, state):
             ]
         ]
         rows += [
-            [Button("Начать тренировку", "start_program", context)],
+            [start],
             [
                 prompt("Переименовать", "program_rename", dict(state), **context),
                 prompt("Копировать программу", "program_copy", dict(state), **context),
@@ -88,7 +87,7 @@ async def render(self, state):
                     },
                 )
             ],
-            [nav("Назад", state.get("back", {"view": "programs"}))],
+            [back],
         ]
         draft = await self.editor.pending()
         if draft and draft["program_id"] == plan["id"]:

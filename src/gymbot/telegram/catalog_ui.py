@@ -67,6 +67,12 @@ def entity_link(label, target):
     )
 
 
+def is_training_preview(state):
+    return state.get("view") == "program" and state.get("back", {}).get(
+        "train_picker", False
+    )
+
+
 def home_link():
     return Button(
         "На главную", "navigate", {"target": {"view": "main"}, "_navigation": "home"}
