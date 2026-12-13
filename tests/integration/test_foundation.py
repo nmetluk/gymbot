@@ -30,9 +30,11 @@ from gymbot.telegram.transport import (
     TemporaryRefusal,
     UnknownDelivery,
 )
+from gymbot.version import SERVICE_VERSION
 from tests.integration.admission import admitted_claim
 
 pytestmark = pytest.mark.asyncio
+START_MENU = f"{MENU}\n\nВерсия бота: {SERVICE_VERSION}"
 
 
 class Clock:
@@ -98,8 +100,8 @@ async def test_start_new_start_and_draft_preservation(database):
     assert current["draft"] == {"synthetic_draft": ["12", "10"]}
     assert current["version"] == 2
     jobs = await replies(database)
-    assert jobs[0]["text"] == INTRODUCTION + MENU
-    assert jobs[1]["text"] == MENU
+    assert jobs[0]["text"] == INTRODUCTION + START_MENU
+    assert jobs[1]["text"] == START_MENU
     assert len(await rows(database, account)) == 1
     assert (await rows(database, poll_cursor))[0]["next_offset"] == 1003
 
@@ -151,7 +153,7 @@ async def test_two_users_and_group_are_isolated(database):
         clock.advance(1)  # T: общий бюджет бота действует и между разными чатами.
     assert len(await rows(database, account)) == 2
     assert {(item.chat_id, item.text) for item in transport.sent} == {
-        (101, INTRODUCTION + MENU),
+        (101, INTRODUCTION + START_MENU),
         (202, INTRODUCTION + EMPTY_PLAN),
         (-303, PRIVATE_ONLY),
     }
@@ -237,7 +239,10 @@ async def test_chat_order_blocks_later_message_during_retry(database):
     assert not await worker.run_once()  # примерно одно сообщение в секунду на чат
     clock.advance(1)
     assert await worker.run_once()
-    assert [item.text for item in transport.sent] == [INTRODUCTION + MENU, MENU]
+    assert [item.text for item in transport.sent] == [
+        INTRODUCTION + START_MENU,
+        START_MENU,
+    ]
 
 
 async def test_week_idle_reused_id_does_not_conflict_with_old_outbox(database):
@@ -472,7 +477,7 @@ async def test_first_private_entry_explains_storage_and_first_program_once(
     assert len(jobs) == 3
     assert "сохраняет ваши программы" in jobs[0]["text"]
     assert "создайте первую программу" in jobs[0]["text"]
-    assert jobs[1]["text"] == MENU
+    assert jobs[1]["text"] == START_MENU
     assert jobs[2]["text"] == EMPTY_PLAN
     assert "сохраняет ваши программы" not in jobs[1]["text"]
     assert "создайте первую программу" not in jobs[1]["text"]
