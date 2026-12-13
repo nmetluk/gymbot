@@ -18,7 +18,6 @@ async def active_cards(repo, exercise_id):
                 .where(
                     work_slot.c.workout_id == active["id"],
                     work_slot.c.exercise_id == exercise_id,
-                    work_card.c.message_id.is_not(None),
                 )
                 .order_by(work_slot.c.position)
             )
@@ -28,5 +27,9 @@ async def active_cards(repo, exercise_id):
     )
     panels = []
     for identifier in slots:
-        panels.append(await cards.prepare(repo, identifier, preserve_actions=True))
+        panel = await cards.prepare(repo, identifier, preserve_actions=True)
+        # Первая отправка уже стоит в очереди и материализует этот кадр сама.
+        # Uncertain без message_id тоже не получает нового sendMessage.
+        if panel["message_id"] is not None:
+            panels.append(panel)
     return panels

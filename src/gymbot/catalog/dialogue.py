@@ -69,6 +69,15 @@ class Catalogue:
         content = pages(
             screen.text, limit=4096 if self.state.get("view") == "reports" else 3800
         )
+        if self.state.get("view") == "reports" and len(content) > 1:
+            limit = 4096
+            while True:
+                prefix = f"Текст: {len(content)}/{len(content)}\n"
+                adjusted = 4096 - units(prefix)
+                if adjusted >= limit:
+                    break
+                limit = adjusted
+                content = pages(screen.text, limit=limit)
         page = max(0, min(self.state.get("text_page", 0), len(content) - 1))
         self.state["text_page"] = page
         if len(content) > 1:

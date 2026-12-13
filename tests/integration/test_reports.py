@@ -15,6 +15,7 @@ from gymbot.storage.schema import (
     event,
     outbox,
     program,
+    work_card,
     work_note,
     work_revision,
     work_set,
@@ -877,3 +878,139 @@ async def test_active_history_refresh_keeps_card_page_and_page_key(database):
     assert await c.position_button(1, "←") == before
     await c.update(c.callback(*before))
     assert "→ 1. 11" in (await c.position(1))[0].text
+
+
+async def test_history_refresh_updates_waiting_first_card_without_new_send(database):
+    c = DeliveryClient(database)
+    await c.build((("11",),))
+    await c.launch()
+    await c.press(1, "→ 1.")
+    await c.send("/start")
+    c.autoflush = False
+    await c.click("Повторить:")
+    c.autoflush = True
+    panels = await rows(database, work_card)
+    pending = next(p for p in panels if p["message_id"] is None)
+    async with database.begin() as conn:
+        await conn.execute(
+            outbox.update()
+            .where(outbox.c.work_card_id == pending["id"])
+            .values(available_at=c.clock.now() + timedelta(days=1))
+        )
+    await c.flush()
+    jobs_before = [
+        j for j in await rows(database, outbox) if j["work_card_id"] == pending["id"]
+    ]
+    await c.send("/result")
+    await c.click("1. A")
+    await c.click("Исправить №1")
+    await c.send("23")
+    await c.click("Подтвердить правку")
+    jobs_after = [
+        j for j in await rows(database, outbox) if j["work_card_id"] == pending["id"]
+    ]
+    assert len(jobs_before) == len(jobs_after) == 1
+    assert jobs_after[0]["available_at"] == jobs_before[0]["available_at"]
+    c.clock.value += timedelta(days=1)
+    await c.flush()
+    assert "Позиция 1. A: 23" in (await c.position(1))[0].text
+    assert (
+        len(
+            [
+                j
+                for j in await rows(database, outbox)
+                if j["work_card_id"] == pending["id"]
+            ]
+        )
+        == 1
+    )
+
+
+async def test_first_card_inflight_refresh_repaints_known_binding_once(database):
+    import asyncio
+
+    c = DeliveryClient(database)
+    await c.build((("11",),))
+    await c.launch()
+    await c.press(1, "→ 1.")
+    await c.send("/start")
+    c.autoflush = False
+    await c.click("Повторить:")
+    pending = next(
+        p for p in await rows(database, work_card) if p["message_id"] is None
+    )
+    async with database.begin() as conn:
+        await conn.execute(
+            outbox.update()
+            .where(outbox.c.work_card_id == pending["id"])
+            .values(available_at=c.clock.now() + timedelta(days=1))
+        )
+    c.autoflush = True
+    await c.flush()
+    await c.send("/result")
+    await c.click("1. A")
+    await c.click("Исправить №1")
+    await c.send("23")
+    async with database.begin() as conn:
+        await conn.execute(
+            outbox.update()
+            .where(outbox.c.work_card_id == pending["id"])
+            .values(available_at=c.clock.now())
+        )
+    arrived, release = asyncio.Event(), asyncio.Event()
+    original = c.transport.send
+
+    async def blocked(message):
+        if message.message_id is None and message.text.startswith("A\n"):
+            arrived.set()
+            await release.wait()
+        return await original(message)
+
+    c.transport.send = blocked
+    c.clock.advance()
+    before = len(c.transport.sent)
+    task = asyncio.create_task(c.worker.run_once())
+    try:
+        await asyncio.wait_for(arrived.wait(), 2)
+        c.autoflush = False
+        await c.click("Подтвердить правку")
+        release.set()
+        assert await task
+        c.autoflush = True
+        await c.flush()
+        assert "Позиция 1. A: 23" in (await c.position(1))[0].text
+        assert (
+            len(
+                [
+                    m
+                    for m in c.transport.sent[before:]
+                    if m.message_id is None and m.text.startswith("A\n")
+                ]
+            )
+            == 1
+        )
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_history_large_grapheme_name_respects_actual_page_prefix(database):
+    c = DeliveryClient(database)
+    name = ("а" + "\u0301" * 73) * 55
+    await c.new_program(name)
+    await c.new_exercise("A")
+    await c.click("15")
+    await c.click("Сохранить")
+    await c.launch()
+    await c.press(1, "→ 1.")
+    await c.send("История тренировок")
+    for _ in range(10):
+        message, _ = await c.current()
+        assert len(message.text.encode("utf-16-le")) // 2 <= 4096
+        if not any(
+            b["text"] == "Текст →"
+            for row in message.keyboard["inline_keyboard"]
+            for b in row
+        ):
+            break
+        await c.click("Текст →")
