@@ -1,12 +1,22 @@
 [project]
 name = "gymbot"
-version = "0.1.0"
-description = "Доменная библиотека русскоязычного бота для тренировок"
+version = "0.2.0"
+description = "Русскоязычный бот для тренировок: домен, PostgreSQL и Telegram"
 requires-python = ">=3.13,<3.14"
-dependencies = ["regex>=2026.1.15"]
+dependencies = [
+    "aiogram>=3.34,<4",
+    "alembic>=1.15,<2",
+    "psycopg[binary]>=3.2,<4",
+    "regex>=2026.1.15",
+    "sqlalchemy[asyncio]>=2.0,<2.1",
+]
 
 [dependency-groups]
-dev = ["pytest>=8.3", "ruff>=0.11"]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=1.5,<2",
+    "ruff>=0.11",
+]
 
 [build-system]
 requires = ["uv_build==0.11.16"]
@@ -17,3 +27,7 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib"
+asyncio_default_fixture_loop_scope = "function"

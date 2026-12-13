@@ -18,3 +18,47 @@ jobs:
         with:
           version: "0.11.16"
       - run: uv run --locked python scripts/check.py
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: gymbot_test
+          POSTGRES_PASSWORD: synthetic_test_only
+          POSTGRES_DB: gymbot_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gymbot_test -d gymbot_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GYMBOT_TEST_DATABASE_URL: postgresql+psycopg://gymbot_test:synthetic_test_only@127.0.0.1:5432/gymbot_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.16"
+      - run: uv run --locked python scripts/check.py --integration
+  postgres-windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.16"
+      - name: Start preinstalled PostgreSQL 17
+        shell: pwsh
+        run: |
+          $service = @(Get-Service -Name 'postgresql*' | Where-Object Name -Match '17$')
+          if ($service.Count -ne 1) { throw 'Expected one PostgreSQL 17 service' }
+          $service | Set-Service -StartupType Manual
+          $service | Start-Service
+      - run: uv run --locked python scripts/windows_postgres.py
+      - name: Stop PostgreSQL on ephemeral runner
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Service -Name 'postgresql*' | Where-Object Name -Match '17$' | Stop-Service -Force

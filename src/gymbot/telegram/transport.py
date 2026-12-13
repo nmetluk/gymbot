@@ -1,0 +1,144 @@
+"""Ошибка отправки содержит только класс исхода, без исходного исключения API."""
+
+from collections import deque
+from dataclasses import dataclass
+from typing import Protocol
+
+from aiogram import Bot
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramConflictError,
+    TelegramEntityTooLarge,
+    TelegramForbiddenError,
+    TelegramMigrateToChat,
+    TelegramNetworkError,
+    TelegramNotFound,
+    TelegramRetryAfter,
+    TelegramServerError,
+    TelegramUnauthorizedError,
+)
+from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
+
+from gymbot.safety import SafeError
+
+
+class TemporaryRefusal(Exception):
+    def __init__(self, retry_after=1):
+        self.retry_after = max(1, int(retry_after))
+        super().__init__("Временный отказ транспорта.")
+
+
+class PermanentRefusal(Exception):
+    def __init__(self):
+        super().__init__("Доставка отклонена транспортом.")
+
+
+class UnknownDelivery(Exception):
+    def __init__(self):
+        super().__init__("Исход доставки неизвестен.")
+
+
+@dataclass(frozen=True, repr=False)
+class Outgoing:
+    chat_id: int
+    text: str
+    menu: bool = False
+
+
+class Transport(Protocol):
+    async def send(self, message: Outgoing) -> int: ...
+    async def get_updates(self, offset: int | None): ...
+
+
+def menu_keyboard():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="Начать тренировку")],
+            [
+                KeyboardButton(text="Мои программы"),
+                KeyboardButton(text="Мои упражнения"),
+            ],
+            [
+                KeyboardButton(text="История тренировок"),
+                KeyboardButton(text="Моя статистика"),
+            ],
+            [KeyboardButton(text="Настройки")],
+        ],
+        resize_keyboard=True,
+    )
+
+
+class MemoryTransport:
+    """Только синтетика. Ни сокетов, ни создания Bot."""
+
+    def __init__(self, updates=(), outcomes=()):
+        self.updates = list(updates)
+        self.outcomes = deque(outcomes)
+        self.sent: list[Outgoing] = []
+        self.poll_offsets = []
+
+    async def get_updates(self, offset):
+        self.poll_offsets.append(offset)
+        updates, self.updates = self.updates, []
+        return [
+            update
+            for update in updates
+            if offset is None
+            or (
+                update.update_id
+                if hasattr(update, "update_id")
+                else update["update_id"]
+            )
+            >= offset
+        ]
+
+    async def send(self, message):
+        outcome = self.outcomes.popleft() if self.outcomes else None
+        if isinstance(outcome, Exception):
+            raise outcome
+        self.sent.append(message)
+        return len(self.sent)
+
+
+class TelegramTransport:
+    def __init__(self, bot: Bot):
+        self.bot = bot
+
+    async def get_updates(self, offset):
+        try:
+            return await self.bot.get_updates(
+                offset=offset, timeout=25, limit=100, allowed_updates=["message"]
+            )
+        except Exception:
+            raise SafeError("Не удалось получить обновления Telegram.") from None
+
+    async def send(self, message):
+        try:
+            result = await self.bot.send_message(
+                chat_id=message.chat_id,
+                text=message.text,
+                reply_markup=menu_keyboard() if message.menu else None,
+                request_timeout=10,
+            )
+            return result.message_id
+        except TelegramRetryAfter as error:
+            raise TemporaryRefusal(error.retry_after) from None
+        except (
+            TelegramBadRequest,
+            TelegramForbiddenError,
+            TelegramNotFound,
+            TelegramConflictError,
+            TelegramUnauthorizedError,
+            TelegramEntityTooLarge,
+            TelegramMigrateToChat,
+        ):
+            # Не переносим личную адресацию на migrate_to_chat_id из ответа API.
+            raise PermanentRefusal() from None
+        except (TelegramNetworkError, TelegramServerError):
+            raise UnknownDelivery() from None
+        except TelegramAPIError:
+            raise PermanentRefusal() from None
+        except Exception:
+            # Сетевые ошибки, 5xx и неожиданные ответы могли случиться после отправки.
+            raise UnknownDelivery() from None
