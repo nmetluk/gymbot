@@ -331,8 +331,8 @@ async def test_expired_worker_cannot_confirm_delivered_response(database):
             clock.advance(31)
             # Другой worker уже восстановил истёкшую попытку как uncertain.
             cleanup = MemoryTransport()
-            assert await Worker(database, 999, cleanup, clock).run_once()
-            assert cleanup.deleted == [(101, 1001)]
+            assert not await Worker(database, 999, cleanup, clock).run_once()
+            assert cleanup.deleted == []  # send-gate удерживает первый HTTP
             assert not cleanup.sent
             return await super().send(message)
 

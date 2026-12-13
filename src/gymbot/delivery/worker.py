@@ -9,6 +9,7 @@ import sqlalchemy as sa
 
 from gymbot.clock import SystemClock
 from gymbot.delivery import progress, recovery, timers
+from gymbot.delivery.completion import complete
 from gymbot.delivery.lifecycle import SenderLifecycle
 from gymbot.delivery.queue import (
     READY,
@@ -45,6 +46,7 @@ class Worker:
         self.clock = clock or SystemClock()
         self.started = False
         self.start_lock = asyncio.Lock()
+        self.send_lock = asyncio.Lock()
         self.lifecycle = SenderLifecycle(engine, bot_id)
 
     async def start(self):
@@ -389,6 +391,15 @@ class Worker:
         if not await self.lifecycle.active():
             return False
         await self._maintain()
+        async with self.send_lock:
+            if not await self.lifecycle.acquire_send():
+                return False
+            try:
+                return await self._dispatch()
+            finally:
+                await complete(self.lifecycle.release_send())
+
+    async def _dispatch(self):
         claimed = await self._claim()
         if claimed is None:
             return False
@@ -407,6 +418,8 @@ class Worker:
             return await self._deliver(job)
 
     async def _deliver(self, job):
+        if not self.lifecycle.send_owned or not await self.lifecycle.active():
+            return False
         started = perf_counter()
         emit(Code.DELIVERY, Outcome.OK, phase="attempt")
         message_id, delay = None, 1
@@ -451,7 +464,11 @@ class Worker:
                 else ("failed" if job["kind"] == "delete_input" else "uncertain")
             )
             delay = min(2 ** job["attempts"], 30)
-        await self._finish(job, status, message_id, delay, pause=pause)
+        cancelled = None
+        try:
+            await complete(self._finish(job, status, message_id, delay, pause=pause))
+        except asyncio.CancelledError as error:
+            cancelled = error
         outcome = {
             "sent": Outcome.OK,
             "retry": Outcome.RETRY,
@@ -464,4 +481,6 @@ class Worker:
             phase="finish",
             duration_ms=(perf_counter() - started) * 1000,
         )
+        if cancelled is not None:
+            raise cancelled
         return True

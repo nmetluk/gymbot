@@ -23,6 +23,8 @@ class SenderLifecycle:
         self.epoch = None
         self.key = None
         self.gate_key = None
+        self.send_key = None
+        self.send_owned = False
         self.backend_pid = None
         self.cold = False
         self.fenced = False
@@ -44,6 +46,11 @@ class SenderLifecycle:
         self.key = -1 - (int.from_bytes(digest[:8], "big") & (2**63 - 1))
         gate_digest = hashlib.sha256(digest + b":startup-gate").digest()
         self.gate_key = -1 - (int.from_bytes(gate_digest[:8], "big") & (2**63 - 1))
+        # Одна внешняя попытка на schema/bot, включая разные эпохи.
+        send_digest = hashlib.sha256(
+            f"gymbot:send-gate:v1:{schema}:{self.bot_id}".encode()
+        ).digest()
+        self.send_key = -1 - (int.from_bytes(send_digest[:8], "big") & (2**63 - 1))
         # Отдельная libpq-сессия не занимает checkout пула бизнес-транзакций.
         url = self.engine.url.set(drivername="postgresql").render_as_string(
             hide_password=False
@@ -92,6 +99,41 @@ class SenderLifecycle:
         except Exception:
             self.fenced = True
         return not self.fenced
+
+    async def acquire_send(self):
+        if not await self.active():
+            return False
+        connection = self.connection
+        if connection is None or connection.closed:
+            self.fenced = True
+            return False
+        try:
+            cursor = await connection.execute(
+                "SELECT pg_try_advisory_lock(%s)", (self.send_key,)
+            )
+            self.send_owned = (await cursor.fetchone())[0]
+            return self.send_owned
+        except BaseException:
+            # Отмена могла потерять ответ уже успешного try-lock.
+            self.fenced = True
+            connection.pgconn.finish()
+            raise
+
+    async def release_send(self):
+        if not self.send_owned:
+            return
+        self.send_owned = False
+        connection = self.connection
+        if connection is not None and not connection.closed:
+            try:
+                await connection.execute(
+                    "SELECT pg_advisory_unlock(%s)", (self.send_key,)
+                )
+            except BaseException:
+                # Повреждённую сессию нельзя оставить владельцем допуска.
+                self.fenced = True
+                connection.pgconn.finish()
+                raise
 
     async def close(self):
         self.fenced = True
