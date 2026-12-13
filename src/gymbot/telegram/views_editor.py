@@ -75,7 +75,7 @@ async def render(self, state):
         ] + navigation
         text = (
             f"{entry['name']}\nДобавлено {len(values)} подходов. "
-            "Выберите значение для следующего.\n"
+            "Выберите значение для следующего или отправьте один подход текстом.\n"
         )
         text += "\n".join(f"{number}. {item['raw']}" for number, item in page)
         return Screen(text, rows, draft)

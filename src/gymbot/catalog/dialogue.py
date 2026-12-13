@@ -11,6 +11,7 @@ from gymbot.domain import Field, validate_field
 from gymbot.reports.dialogue import Reports
 from gymbot.storage.schema import account, exercise, plan_slot, program
 from gymbot.telegram.catalog_ui import Button, Views
+from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.workouts.dialogue import WorkoutDialogue
 
 
@@ -75,6 +76,12 @@ class Catalogue:
         if not (action == "navigate" and data.get("_navigation") == "text_page"):
             self.state = clear_notices(self.state)
             data = clear_notices(data)
+        if (
+            text is not None
+            and text not in KNOWN_COMMANDS
+            and self.state.get("view") == "editor"
+        ):
+            return await self.append_value(self.state["id"], text, self.state)
         reported = await self.reports.execute(action, data, text)
         if reported is not None:
             return reported
@@ -240,6 +247,12 @@ class Catalogue:
             raise CatalogError("Введите целый номер в допустимых границах.")
         return int(text)
 
+    async def append_value(self, editor_id, text, back):
+        await self.editor.append(editor_id, [text])
+        draft = await self.editor.get(editor_id)
+        self.state = dict(back, page=(len(draft["items"]) - 1) // 8, text_page=0)
+        return "catalog.input"
+
     async def input(self, text):
         state = self.state
         await self.check_context(state)
@@ -310,11 +323,7 @@ class Catalogue:
             await self.repo.move_slot(state["slot_id"], self.integer(text))
             self.state = state["back"]
         elif kind == "set_custom":
-            await self.editor.append(state["editor_id"], [text])
-            draft = await self.editor.get(state["editor_id"])
-            self.state = dict(
-                state["back"], page=(len(draft["items"]) - 1) // 8, text_page=0
-            )
+            return await self.append_value(state["editor_id"], text, state["back"])
         elif kind == "set_list":
             values = await self.editor.preview(text)
             self.state = {
