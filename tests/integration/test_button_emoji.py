@@ -69,7 +69,10 @@ async def test_menus_and_literal_reply_in_editors(client):
         "Настройки",
     ]
     await c.click("💾 Сохранить")
-    assert "1. 💪 Мои упражнения (№1)" in labels((await c.current())[0])
+    assert (
+        "1. 💪 Мои упражнения (3 подхода: 📊 Моя статистика, ⚙️ Настройки, Настройки)"
+        in labels((await c.current())[0])
+    )
     if c.api:
         ref = await c.transport.send(Outgoing(101, "Синтетическое меню", True))
         markup = c.api.messages[101, ref].keyboard["keyboard"]

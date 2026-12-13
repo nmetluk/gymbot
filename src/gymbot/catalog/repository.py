@@ -131,7 +131,21 @@ class Repository:
         total = await self.count_slots(program_id)
         page = max(0, min(page, max(0, (total - 1) // 8)))
         statement = self.slot_query(program_id).limit(8).offset(page * 8)
-        return await self.all(statement), total, page
+        slots = {
+            row["id"]: dict(row, set_values=[]) for row in await self.all(statement)
+        }
+        if slots:
+            values = await self.connection.execute(
+                sa.select(plan_set.c.slot_id, plan_set.c.raw)
+                .where(
+                    plan_set.c.owner_id == self.owner_id,
+                    plan_set.c.slot_id.in_(slots.keys()),
+                )
+                .order_by(plan_set.c.slot_id, plan_set.c.position)
+            )
+            for slot_id, raw in values:
+                slots[slot_id]["set_values"].append(raw)
+        return list(slots.values()), total, page
 
     def slot_query(self, program_id):
         return (
@@ -139,7 +153,6 @@ class Repository:
                 plan_slot,
                 exercise.c.name,
                 exercise.c.description,
-                exercise.c.number.label("exercise_number"),
             )
             .join(exercise, plan_slot.c.exercise_id == exercise.c.id)
             .where(

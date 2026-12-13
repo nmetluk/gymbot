@@ -11,6 +11,21 @@ from gymbot.telegram.catalog_ui import (
 )
 
 
+def slot_label(slot):
+    values = slot["set_values"]
+    count = len(values)
+    word = "подходов"
+    if not 11 <= count % 100 <= 14:
+        if count % 10 == 1:
+            word = "подход"
+        elif 2 <= count % 10 <= 4:
+            word = "подхода"
+    summary = f"{count} {word}"
+    if values:
+        summary += ": " + ", ".join(values)
+    return f"{slot['position']}. {slot['name']} ({summary})"
+
+
 async def render(self, state):
     view = state.get("view", "main")
     if view == "program":
@@ -25,7 +40,7 @@ async def render(self, state):
         ]
         rows = []
         for slot in page:
-            label = f"{slot['position']}. {slot['name']} (№{slot['exercise_number']})"
+            label = slot_label(slot)
             lines.append(label)
             rows.append(
                 [
