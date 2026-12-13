@@ -115,12 +115,12 @@ async def test_shared_exercise_picker_and_dirty_other_slot(client):
     assert any("позиция 1" in b for b in await buttons(c))
     await c.click("№1 · позиция 2")
     await c.click("Редактировать подходы")
-    assert "позиция 1" in (await c.current())[0].text
+    assert "Упражнение №1: Жим" in (await c.current())[0].text
     assert "Продолжить черновик" in await buttons(c)
     assert (await active(c))["items"] == first["items"]
     await c.click("Отменить правки")
     await c.click("Да, подтвердить")
-    assert (await c.current())[0].text.startswith("2. Жим")
+    assert (await c.current())[0].text.splitlines()[1] == "Упражнение №2: Жим"
     await c.click("Редактировать подходы")
     second = await active(c)
     assert second["slot_id"] != first["slot_id"]

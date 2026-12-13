@@ -98,17 +98,18 @@ class Editor:
                 and active["exercise_id"] == uid(exercise_id)
                 and active["slot_id"] == (uid(slot_id) if slot_id else None)
             ):
-                if slot_id:
-                    stored = dict(
-                        active["return_state"],
-                        back_state=return_state,
-                        save_state=return_state,
-                    )
-                    await self.connection.execute(
-                        draft_session.update()
-                        .where(draft_session.c.id == active["id"])
-                        .values(return_state=stored)
-                    )
+                stored = dict(
+                    active["return_state"],
+                    back_state=return_state,
+                    save_state=return_state
+                    if slot_id
+                    else self.program_return(return_state, program_id),
+                )
+                await self.connection.execute(
+                    draft_session.update()
+                    .where(draft_session.c.id == active["id"])
+                    .values(return_state=stored)
+                )
                 return active
             raise EditorConflict(
                 "editor_busy", active, "Есть несохранённые подходы другой позиции."
@@ -142,6 +143,19 @@ class Editor:
             )
         )
         return await self.get(identifier)
+
+    async def remember_selection(self, identifier, selection):
+        draft = await self.get(identifier)
+        stored = dict(draft["return_state"])
+        if selection is None:
+            stored.pop("pending_add", None)
+        else:
+            stored["pending_add"] = selection
+        await self.connection.execute(
+            draft_session.update()
+            .where(draft_session.c.id == draft["id"])
+            .values(return_state=stored)
+        )
 
     async def replace(self, identifier, items):
         await self.get(identifier)

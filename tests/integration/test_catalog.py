@@ -436,11 +436,11 @@ async def test_common_edit_archive_order_rest_settings_and_confirmed_delete(data
     await client.add_save(("12",))
     await client.click("2. Б")
     await client.click("Вверх")
-    assert (await client.current())[0].text.startswith("1. Б")
-    await client.click("Отдых позиции")
+    assert (await client.current())[0].text.splitlines()[1] == "Упражнение №1: Б"
+    await client.click("Отдых упражнения №1")
     await client.click("90 с")
     assert "Отдых: 90 с" in (await client.current())[0].text
-    await client.click("Отдых позиции")
+    await client.click("Отдых упражнения №1")
     await client.click("По умолчанию")
     assert "По умолчанию" in (await client.current())[0].text
     await client.click("Название")
@@ -579,7 +579,7 @@ async def test_select_shared_exercise_rename_program_and_move_by_number(database
     await client.click("2. Второе")
     await client.click("Переместить по номеру")
     await client.send("1")
-    assert (await client.current())[0].text.startswith("1. Второе")
+    assert (await client.current())[0].text.splitlines()[1] == "Упражнение №1: Второе"
     await client.click("Назад")
     await client.click("Переименовать")
     await client.send("Новое Б")
