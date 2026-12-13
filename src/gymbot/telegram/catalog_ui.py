@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from gymbot.storage.schema import exercise, plan_slot, program
 from gymbot.telegram.messages import NOT_READY
 
 
@@ -88,9 +89,21 @@ def page_links(state, total):
     return [row] if row else []
 
 
+def format_exercise_heading(plan, entry, slot):
+    label = f"Упражнение №{slot['position']}" if slot else "Новая позиция"
+    return f"Программа: {plan['name']} (№{plan['number']})\n{label}: {entry['name']}"
+
+
 class Views:
     def __init__(self, repository, editor, owner):
         self.repo, self.editor, self.owner = repository, editor, owner
+
+    async def exercise_heading(self, slot_id, context=None):
+        slot = await self.repo.get(plan_slot, slot_id) if slot_id else None
+        source = context if context is not None else slot
+        plan = await self.repo.get(program, source["program_id"])
+        entry = await self.repo.get(exercise, source["exercise_id"])
+        return format_exercise_heading(plan, entry, slot)
 
     async def render(self, state):
         from gymbot.telegram import (
@@ -118,6 +131,11 @@ class Views:
             "set_actions": views_editor,
             "preview": views_editor,
         }
-        module = modules.get(state.get("view", "main"), views_settings)
-        result = await module.render(self, state)
-        return result or Screen(NOT_READY, [[nav("Назад", {"view": "main"})]])
+        view = state.get("view", "main")
+        result = await modules.get(view, views_settings).render(self, state)
+        if result is None:
+            return Screen(NOT_READY, [[nav("Назад", {"view": "main"})]])
+        if result.editor and view not in ("editor_busy", "editor_conflict"):
+            title = await self.exercise_heading(result.editor["slot_id"], result.editor)
+            result.text = title + "\n\n" + result.text
+        return result
