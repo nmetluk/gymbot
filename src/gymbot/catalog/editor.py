@@ -36,6 +36,29 @@ class Editor:
             raise CatalogError("Черновик закрыт. Откройте редактор снова.")
         return row
 
+    @staticmethod
+    def program_return(state, program_id):
+        candidate = state
+        while isinstance(candidate, dict):
+            if candidate.get("view") == "program" and candidate.get("id") == str(
+                program_id
+            ):
+                return candidate
+            candidate = candidate.get("back")
+        return {"view": "program", "id": str(program_id), "back": {"view": "programs"}}
+
+    @classmethod
+    def return_to(cls, draft, *, saved=False):
+        stored = draft["return_state"]
+        back = stored.get("back_state", stored)
+        if saved:
+            return stored.get("save_state") or (
+                back
+                if draft["slot_id"]
+                else cls.program_return(back, draft["program_id"])
+            )
+        return back
+
     async def open(self, program_id, exercise_id, return_state, slot_id=None):
         active = await self.active()
         if active:
@@ -70,7 +93,12 @@ class Editor:
                 base_version=plan["version"],
                 exercise_version=entry["version"],
                 items=items,
-                return_state=return_state,
+                return_state={
+                    "back_state": return_state,
+                    "save_state": return_state
+                    if slot_id
+                    else self.program_return(return_state, plan["id"]),
+                },
             )
         )
         return await self.get(identifier)
@@ -126,7 +154,7 @@ class Editor:
             .where(draft_session.c.id == draft["id"])
             .values(status="cancelled")
         )
-        return draft["return_state"]
+        return self.return_to(draft)
 
     async def save(self, identifier):
         draft = await self.get(identifier)
@@ -174,4 +202,4 @@ class Editor:
             .where(draft_session.c.id == draft["id"])
             .values(status="closed")
         )
-        return draft["return_state"]
+        return self.return_to(draft, saved=True)

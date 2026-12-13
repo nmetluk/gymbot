@@ -71,7 +71,7 @@ class Catalogue:
                 self.state = {"view": "unavailable"}
                 return "not_available"
         if action == "navigate":
-            self.state = dict(data)
+            self.state = dict(data.get("target", data))
         elif action == "train":
             plans, _, _ = await self.repo.listing(program, page=0)
             self.state = {"view": "programs"} if plans else {"view": "empty"}
@@ -220,7 +220,7 @@ class Catalogue:
             self.state = {
                 "view": "program",
                 "id": str(copied["id"]),
-                "back": {"view": "programs"},
+                "back": state["back"].get("back", {"view": "programs"}),
             }
         elif kind == "exercise_name":
             name = validate_field(Field.EXERCISE, text)
@@ -272,7 +272,10 @@ class Catalogue:
             self.state = state["back"]
         elif kind == "set_custom":
             await self.editor.append(state["editor_id"], [text])
-            self.state = state["back"]
+            draft = await self.editor.get(state["editor_id"])
+            self.state = dict(
+                state["back"], page=(len(draft["items"]) - 1) // 8, text_page=0
+            )
         elif kind == "set_list":
             values = await self.editor.preview(text)
             self.state = {
@@ -300,7 +303,7 @@ class Catalogue:
                 value=text,
                 target=self.integer(text) if kind == "set_move" else None,
             )
-            self.state = state["back"]
+            self.state = state.get("done", state["back"])
         else:
             raise CatalogError("Ввод уже закрыт. Откройте нужное действие заново.")
         return "catalog.input"

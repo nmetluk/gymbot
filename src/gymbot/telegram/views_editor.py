@@ -71,7 +71,7 @@ async def render(self, state):
                     },
                 )
             ],
-            [nav("Назад", draft["return_state"])],
+            [nav("Назад", self.editor.return_to(draft))],
         ] + navigation
         text = (
             f"{entry['name']}\nДобавлено {len(values)} подходов. "
@@ -83,7 +83,15 @@ async def render(self, state):
         draft = await self.editor.get(state["editor_id"])
         context = {"editor_id": state["editor_id"], "number": state["number"]}
         rows = [
-            [prompt(label, "set_" + operation, state["back"], **context)]
+            [
+                prompt(
+                    label,
+                    "set_" + operation,
+                    dict(state),
+                    done=state["back"],
+                    **context,
+                )
+            ]
             for label, operation in (
                 ("Заменить", "replace"),
                 ("Вставить до", "before"),

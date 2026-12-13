@@ -46,7 +46,7 @@ async def render(self, state):
                     {
                         "program_id": state["choose_program"],
                         "exercise_id": str(entry["id"]),
-                        "return_state": state["back"],
+                        "return_state": dict(state),
                     },
                 )
             else:

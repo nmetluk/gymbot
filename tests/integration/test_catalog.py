@@ -835,3 +835,176 @@ async def test_confirmed_program_delete_closes_its_draft_without_blocking_editor
     await client.new_exercise("Новое")
     await client.add_save(("10",))
     assert len(await rows(database, plan_slot)) == 1
+
+
+async def test_audit_p1_photo_preserves_description_versions_and_input(database):
+    client = Client(database)
+    await client.new_program()
+    await client.new_exercise(description="Старое описание")
+    await client.add_save(("10",))
+    await client.click("1. Отжимания")
+    await client.click("Описание")
+    await client.click("Изменить во всех планах")
+    tables = (exercise, program, dialog, card, draft_session)
+    before = {table.name: await rows(database, table) for table in tables}
+    raw = synthetic_update(next(client.updates))
+    del raw["message"]["text"]
+    raw["message"]["photo"] = [
+        {
+            "file_id": "synthetic_photo",
+            "file_unique_id": "synthetic_unique",
+            "width": 1,
+            "height": 1,
+        }
+    ]
+    await client.update(raw)
+    for table in tables:
+        assert await rows(database, table) == before[table.name]
+    assert client.transport.sent[-1].text.startswith("Отправьте текст")
+    await client.click("Очистить описание")
+    assert (await rows(database, exercise))[0]["description"] == ""
+
+
+async def test_audit_p1_unsupported_first_message_does_not_skip_introduction(database):
+    client = Client(database)
+    raw = synthetic_update(next(client.updates))
+    del raw["message"]["text"]
+    raw["message"]["photo"] = [
+        {
+            "file_id": "synthetic_photo",
+            "file_unique_id": "synthetic_unique",
+            "width": 1,
+            "height": 1,
+        }
+    ]
+    await client.update(raw)
+    assert await rows(database, account) == []
+    await client.send("/start")
+    assert "сохраняет ваши программы" in (await client.current())[0].text
+
+
+async def test_audit_p2_replace_back_and_ninth_custom_set_are_visible(database):
+    client = Client(database)
+    await client.new_program()
+    await client.new_exercise()
+    for _ in range(8):
+        await client.click("15")
+    await client.click("Изменить подход")
+    await client.send("1")
+    await client.click("Заменить")
+    await client.click("Назад")
+    assert "Подход №1: 15" in (await client.current())[0].text
+    await client.button("Заменить")
+    await client.button("Копировать")
+    await client.click("Назад")
+    await client.click("Своё значение")
+    await client.send("Девятый")
+    assert "9. Девятый" in (await client.current())[0].text
+    assert len((await rows(database, draft_session))[0]["items"]) == 9
+
+
+async def test_audit_p3_program_copy_preserves_filtered_second_page(database):
+    client = Client(database)
+    await client.new_program("Вечер")
+    for number in range(10):
+        await client.new_program(f"Утро {number}")
+    await client.send("/start")
+    await client.click("Мои программы")
+    await client.click("Поиск")
+    await client.send("Утро")
+    await client.click("→")
+    await client.click("№10.")
+    await client.click("Копировать программу")
+    await client.send("Копия")
+    await client.click("Назад")
+    screen, _ = await client.current()
+    assert "Страница 2" in screen.text and "Утро" in screen.text
+    state = (await rows(database, dialog))[0]["state"]
+    assert state["page"] == 1 and state["query"] == "Утро"
+    assert "Копия" not in screen.text and "Вечер" not in screen.text
+
+
+@pytest.mark.parametrize("path", ["direct", "picker"])
+async def test_audit_p4_new_exercise_returns_to_target_plan_after_save(database, path):
+    client = Client(database)
+    await client.new_program("Целевая")
+    await client.click("Добавить упражнение")
+    if path == "picker":
+        await client.click("Выбрать из моих упражнений")
+        await client.click("Создать")
+    else:
+        await client.click("Создать новое")
+    await client.send("Новое")
+    await client.click("Пропустить")
+    await client.click("10")
+    await client.click("Назад")
+    state = (await rows(database, dialog))[0]["state"]
+    assert state["view"] == ("exercises" if path == "picker" else "program")
+    if path == "picker":
+        await client.click("Назад")
+    await client.click("Продолжить черновик")
+    await client.click("Сохранить")
+    assert "№1. Целевая" in (await client.current())[0].text
+    await client.button("Добавить упражнение")
+    await client.button("Начать тренировку")
+    assert [row["raw"] for row in await rows(database, plan_set)] == ["10"]
+
+
+async def test_audit_p5_journal_reconstructs_route_and_distinguishes_outcomes(database):
+    import json
+
+    from gymbot.storage.schema import event
+
+    client = Client(database)
+    await client.send("/start")
+    await client.click("Мои программы")
+    await client.click("Назад")
+    await client.click("Настройки")
+    journal = sorted(
+        [
+            row
+            for row in await rows(database, event)
+            if row["type"] == "catalog.navigate"
+        ],
+        key=lambda row: row["update_id"],
+    )
+    assert [
+        (
+            row["context"]["from_screen"],
+            row["context"]["to_screen"],
+            row["context"]["navigation"],
+        )
+        for row in journal
+    ] == [
+        ("main", "programs", "open"),
+        ("programs", "main", "back"),
+        ("main", "settings", "open"),
+    ]
+    await client.new_program()
+    await client.new_exercise()
+    await client.click("Своё значение")
+    await client.send("x" * 41)
+    await client.click("Назад")
+    await client.click("Отменить правки")
+    await client.click("Да, подтвердить")
+    await client.send("/start")
+    await client.click("Мои программы")
+    await client.click("Поиск")
+    await client.send("synthetic_private_query")
+    journal = await rows(database, event)
+    assert any(
+        row["outcome"] == "cancelled"
+        and row["type"] == "catalog.cancel_editor"
+        and row["context"]["navigation"] == "cancel"
+        for row in journal
+    )
+    assert any(
+        row["outcome"] == "rejected"
+        and row["reason"] == "validation"
+        and row["context"]["navigation"] == "rejected"
+        for row in journal
+    )
+    assert any(row["context"].get("navigation") == "search" for row in journal)
+    assert "synthetic_private_query" not in json.dumps(
+        [dict(row) for row in journal], default=str
+    )

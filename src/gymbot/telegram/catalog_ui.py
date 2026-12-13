@@ -22,7 +22,20 @@ class Screen:
 
 
 def nav(label, state):
-    return Button(label, "navigate", state)
+    semantic = {
+        "Назад": "back",
+        "Нет, назад": "back",
+        "←": "page",
+        "→": "page",
+        "Текст ←": "text_page",
+        "Текст →": "text_page",
+        "Поиск": "search_prompt",
+        "Архив": "filter",
+        "Действующие": "filter",
+        "Продолжить черновик": "resume",
+        "Отменить правки": "cancel_prompt",
+    }.get(label, "open")
+    return Button(label, "navigate", {"target": state, "_navigation": semantic})
 
 
 def prompt(label, kind, back, **context):

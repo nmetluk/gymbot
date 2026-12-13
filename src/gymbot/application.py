@@ -8,6 +8,7 @@ from aiogram.types import Update
 from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.catalog.dialogue import Catalogue
+from gymbot.catalog.journal import navigation_context
 from gymbot.catalog.panels import present, resolve
 from gymbot.catalog.repository import CatalogError
 from gymbot.clock import SystemClock
@@ -129,7 +130,8 @@ class Application:
                     reason = "identity_mismatch"
                 else:
                     owner_id = None
-                    if not callback:
+                    unsupported = not callback and message.text is None
+                    if not callback and not unsupported:
                         owner_id = await connection.scalar(
                             insert(account)
                             .values(
@@ -157,7 +159,7 @@ class Application:
                         .mappings()
                         .first()
                     )
-                    if owner is not None:
+                    if owner is not None and not unsupported:
                         owner_id = owner["id"]
                         created_dialog = await connection.scalar(
                             insert(dialog)
@@ -182,13 +184,19 @@ class Application:
                             .mappings()
                             .one()
                         )
-                        catalogue = Catalogue(connection, owner, current["state"])
+                        source_state = current["state"]
+                        catalogue = Catalogue(connection, owner, source_state)
+                        action, action_payload = None, {}
                         valid_callback = not callback
                         try:
                             async with connection.begin_nested():
                                 if callback:
                                     key = await resolve(connection, callback, owner_id)
                                     valid_callback = True
+                                    action, action_payload = (
+                                        key["action"],
+                                        key["payload"],
+                                    )
                                     event_kind = "catalog." + key["action"]
                                     event_context = {
                                         name: key["payload"][name]
@@ -233,6 +241,15 @@ class Application:
                                     catalogue.state = {"view": "main"}
                                     screen = await catalogue.render()
                                 screen.text = str(error) + "\n\n" + screen.text
+                        event_context.update(
+                            navigation_context(
+                                source_state,
+                                catalogue.state,
+                                action,
+                                action_payload,
+                                reason,
+                            )
+                        )
                         if valid_callback:
                             if first:
                                 screen.text = INTRODUCTION + screen.text
@@ -257,6 +274,31 @@ class Application:
                             )
                             .values(owner_id=owner_id)
                         )
+                    elif unsupported:
+                        owner_id = owner["id"] if owner else None
+                        reason = "unsupported_type"
+                        event_kind = "update.unsupported"
+                        response = (
+                            "Отправьте текст. Для очистки описания "
+                            "используйте кнопку «Очистить описание»."
+                        )
+                        if owner_id:
+                            source_state = await connection.scalar(
+                                sa.select(dialog.c.state).where(
+                                    dialog.c.owner_id == owner_id
+                                )
+                            )
+                            event_context = navigation_context(
+                                source_state or {}, source_state or {}, None, {}, reason
+                            )
+                            await connection.execute(
+                                processed_update.update()
+                                .where(
+                                    processed_update.c.bot_id == self.bot_id,
+                                    processed_update.c.update_id == update.update_id,
+                                )
+                                .values(owner_id=owner_id)
+                            )
                     else:
                         reason = "stale"
 
@@ -270,9 +312,14 @@ class Application:
                 owner_id=owner_id,
                 update_id=update.update_id,
                 received_at=received_at,
-                outcome="accepted"
-                if owner_id and reason not in ("stale", "validation")
-                else "rejected",
+                outcome="cancelled"
+                if reason == "editor.cancelled"
+                else (
+                    "accepted"
+                    if owner_id
+                    and reason not in ("stale", "validation", "unsupported_type")
+                    else "rejected"
+                ),
                 reason=reason,
             )
             if response is not None:
