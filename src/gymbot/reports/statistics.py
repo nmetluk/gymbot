@@ -11,7 +11,7 @@ from gymbot.reports.metrics import (
 )
 from gymbot.reports.presentation import achievement_text, date
 from gymbot.reports.ui import ScreenTools, link
-from gymbot.telegram.catalog_ui import Screen, nav
+from gymbot.telegram.catalog_ui import Screen, home_link, nav
 
 
 class StatisticsViews(ScreenTools):
@@ -85,7 +85,7 @@ class StatisticsViews(ScreenTools):
                         nav("По упражнениям", dict(s, step="exercises", page=0)),
                         nav("Рекорды", dict(s, step="records", page=0)),
                     ],
-                    [nav("На главную", {"view": "main"})],
+                    [home_link()],
                 ],
             )
         if s["step"] == "records":

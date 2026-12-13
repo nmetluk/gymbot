@@ -205,3 +205,34 @@ async def test_home_on_delete_confirmation_does_not_confirm_or_delete(client):
     before = await rows(c.engine, program)
     await home(c)
     assert await rows(c.engine, program) == before
+
+
+@pytest.mark.parametrize("route", ["stats", "history"])
+async def test_named_item_and_home_are_distinct_and_logged_by_destination(
+    client, route
+):
+    c = client
+    await c.new_program("На главную")
+    await c.new_exercise("На главную")
+    await c.click("15")
+    await c.click("Сохранить")
+    await c.launch()
+    await c.press(1, "→ 1.")
+    if route == "stats":
+        await c.send("Моя статистика")
+        await c.click("По упражнениям")
+    else:
+        await c.send("История тренировок")
+        await c.click("Фильтр программы")
+    current_labels = labels((await c.current())[0])
+    assert current_labels.count("На главную") == 1
+    assert "Открыть: На главную" in current_labels
+    payload = c.callback(*await c.button("Открыть: На главную"))
+    await c.update(payload)
+    assert (await rows(c.engine, dialog))[0]["state"]["view"] == "reports"
+    events = [
+        e for e in await rows(c.engine, event) if e["update_id"] == payload["update_id"]
+    ]
+    assert any(e["context"].get("navigation") == "open" for e in events)
+    assert not any(e["context"].get("navigation") == "home" for e in events)
+    await home(c)
