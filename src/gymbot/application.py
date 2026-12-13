@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from aiogram.types import Update
 from sqlalchemy.dialects.postgresql import insert
 
+from gymbot import version
 from gymbot.catalog.dialogue import Catalogue
 from gymbot.catalog.editor import EditorConflict
 from gymbot.catalog.journal import navigation_context
@@ -429,6 +430,10 @@ class Application:
                             )
                         )
                         if valid_callback:
+                            if not callback and text == "/start":
+                                screen.text += (
+                                    f"\n\nВерсия бота: {version.SERVICE_VERSION}"
+                                )
                             if first:
                                 screen.text = INTRODUCTION + screen.text
                             panel = await present(
