@@ -1,0 +1,309 @@
+"""Переходы этапа P. Состояние ввода хранится в БД, не в памяти процесса."""
+
+from copy import deepcopy
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from gymbot.catalog.editor import Editor
+from gymbot.catalog.repository import CatalogError, Repository
+from gymbot.domain import Field, validate_field
+from gymbot.storage.schema import account, exercise, plan_slot, program
+from gymbot.telegram.catalog_ui import Views, nav
+from gymbot.telegram.text_pages import pages
+
+
+class Catalogue:
+    def __init__(self, connection, owner, state):
+        self.connection, self.owner = connection, owner
+        self.repo = Repository(connection, owner["id"])
+        self.editor = Editor(self.repo)
+        self.state = deepcopy(state) if state else {"view": "main"}
+
+    async def check_context(self, context):
+        for table, field, key in (
+            (program, "program_id", "expected_program"),
+            (exercise, "exercise_id", "expected_exercise"),
+        ):
+            if key in context:
+                current = await self.repo.get(table, context[field])
+                if current["version"] != context[key]:
+                    raise CatalogError("Объект изменён. Откройте актуальную версию.")
+
+    async def render(self):
+        screen = await Views(self.repo, self.editor, self.owner).render(self.state)
+        content = pages(screen.text)
+        page = max(0, min(self.state.get("text_page", 0), len(content) - 1))
+        self.state["text_page"] = page
+        if len(content) > 1:
+            screen.text = f"Текст: {page + 1}/{len(content)}\n" + content[page]
+            navigation = []
+            if page:
+                navigation.append(nav("Текст ←", dict(self.state, text_page=page - 1)))
+            if page + 1 < len(content):
+                navigation.append(nav("Текст →", dict(self.state, text_page=page + 1)))
+            screen.rows.append(navigation)
+        return screen
+
+    async def execute(self, action=None, payload=None, text=None):
+        data = payload or {}
+        await self.check_context(data)
+        if text is not None:
+            if text == "/start":
+                self.state = {"view": "main"}
+                return "start"
+            roots = {
+                "Мои программы": "programs",
+                "Мои упражнения": "exercises",
+                "Настройки": "settings",
+            }
+            if text == "/train":
+                action = "train"
+            elif self.state.get("view") == "input":
+                return await self.input(text)
+            elif text in roots:
+                self.state = {"view": roots[text]}
+                return "catalog.open"
+            elif text == "Начать тренировку":
+                action = "train"
+            elif self.state.get("view") in ("programs", "exercises"):
+                self.state.update(query=text.strip(), page=0)
+                return "catalog.search"
+            else:
+                self.state = {"view": "unavailable"}
+                return "not_available"
+        if action == "navigate":
+            self.state = dict(data.get("target", data))
+        elif action == "train":
+            plans, _, _ = await self.repo.listing(program, page=0)
+            self.state = {"view": "programs"} if plans else {"view": "empty"}
+            return "catalog.open" if plans else "empty_plan"
+        elif action == "start_program":
+            await self.repo.get(program, data["program_id"])
+            self.state = {"view": "unavailable"}
+        elif action == "open_editor":
+            draft = await self.editor.open(
+                data["program_id"],
+                data["exercise_id"],
+                data["return_state"],
+                data.get("slot_id"),
+            )
+            self.state = {"view": "editor", "id": str(draft["id"])}
+        elif action in (
+            "add",
+            "repeat",
+            "pop",
+            "save",
+            "cancel_editor",
+            "set_copy",
+            "set_delete",
+            "append_preview",
+        ):
+            draft = await self.editor.get(data["editor_id"])
+            if action == "add":
+                await self.editor.append(draft["id"], [data["value"]])
+            elif action == "repeat":
+                if not draft["items"]:
+                    raise CatalogError("Пока нечего повторить.")
+                await self.editor.append(draft["id"], [draft["items"][-1]["raw"]])
+            elif action == "pop":
+                await self.editor.operation(draft["id"], "delete", len(draft["items"]))
+            elif action == "save":
+                self.state = await self.editor.save(draft["id"])
+                return "editor.saved"
+            elif action == "cancel_editor":
+                self.state = await self.editor.cancel(draft["id"])
+                return "editor.cancelled"
+            elif action in ("set_copy", "set_delete"):
+                await self.editor.operation(
+                    draft["id"], action.removeprefix("set_"), data["number"]
+                )
+            else:
+                if self.state.get("view") != "preview":
+                    raise CatalogError("Откройте предварительный список заново.")
+                await self.editor.append(draft["id"], self.state["values"])
+            current = await self.editor.get(draft["id"])
+            self.state = {
+                "view": "editor",
+                "id": str(draft["id"]),
+                "page": max(0, (len(current["items"]) - 1) // 8),
+            }
+        elif action == "skip_description":
+            return await self.input("")
+        elif action == "clear_description":
+            return await self.input("")
+        elif action == "delete_program":
+            await self.repo.update_program(data["program_id"], deleted=True)
+            self.state = self.state["back"].get("back", {"view": "programs"})
+        elif action == "delete_slot":
+            slot = await self.repo.get(plan_slot, data["slot_id"])
+            await self.repo.delete_slot(slot["id"])
+            self.state = self.state["back"]["back"]
+        elif action == "move_slot":
+            await self.repo.move_slot(data["slot_id"], data["target"])
+        elif action == "archive":
+            await self.repo.change_exercise(
+                data["exercise_id"], archived=data["archived"]
+            )
+        elif action == "separate":
+            copied = await self.repo.separate_exercise(
+                data["exercise_id"], data.get("slot_id")
+            )
+            if data.get("slot_id"):
+                self.state = {
+                    "view": "slot",
+                    "id": data["slot_id"],
+                    "back": self.state["back"]["back"],
+                }
+            else:
+                self.state = {
+                    "view": "exercise",
+                    "id": str(copied["id"]),
+                    "back": {"view": "exercises"},
+                }
+        elif action == "copy_slot":
+            await self.repo.copy_slot(data["slot_id"], data["target_id"])
+            self.state = {
+                "view": "program",
+                "id": data["target_id"],
+                "back": {"view": "programs"},
+            }
+        elif action == "rest":
+            await self.change_rest(data["seconds"], data)
+            self.state = self.state["back"]
+        else:
+            raise CatalogError("Действие недоступно. Откройте меню заново.")
+        return "catalog.changed"
+
+    async def change_rest(self, seconds, context):
+        if seconds is not None and (
+            not isinstance(seconds, int) or not 0 <= seconds <= 3600
+        ):
+            raise CatalogError("Отдых: целое число 0–3600 секунд.")
+        await self.check_context(context)
+        if context.get("slot_id"):
+            slot = await self.repo.get(plan_slot, context["slot_id"])
+            await self.connection.execute(
+                plan_slot.update()
+                .where(plan_slot.c.id == slot["id"])
+                .values(rest=seconds)
+            )
+            await self.repo.bump(slot["program_id"])
+        else:
+            await self.connection.execute(
+                account.update()
+                .where(account.c.id == self.owner["id"])
+                .values(rest_seconds=seconds)
+            )
+            self.owner = dict(self.owner, rest_seconds=seconds)
+
+    @staticmethod
+    def integer(text):
+        if not text.isascii() or not text.isdigit() or len(text) > 9:
+            raise CatalogError("Введите целый номер в допустимых границах.")
+        return int(text)
+
+    async def input(self, text):
+        state = self.state
+        await self.check_context(state)
+        kind = state["kind"]
+        if kind == "program_name":
+            plan = await self.repo.create(program, text)
+            self.state = {
+                "view": "program",
+                "id": str(plan["id"]),
+                "back": state["back"],
+            }
+        elif kind == "program_rename":
+            await self.repo.update_program(state["program_id"], name=text)
+            self.state = state["back"]
+        elif kind == "program_copy":
+            copied = await self.repo.copy_program(state["program_id"], text)
+            self.state = {
+                "view": "program",
+                "id": str(copied["id"]),
+                "back": state["back"].get("back", {"view": "programs"}),
+            }
+        elif kind == "exercise_name":
+            name = validate_field(Field.EXERCISE, text)
+            self.state = {
+                "view": "input",
+                "kind": "exercise_description",
+                "name": name,
+                "choose_program": state.get("choose_program"),
+                "back": state["back"],
+            }
+        elif kind == "exercise_description":
+            entry = await self.repo.create(exercise, state["name"], text)
+            if state.get("choose_program"):
+                draft = await self.editor.open(
+                    state["choose_program"], entry["id"], state["back"]
+                )
+                self.state = {"view": "editor", "id": str(draft["id"])}
+            else:
+                self.state = {
+                    "view": "exercise",
+                    "id": str(entry["id"]),
+                    "back": state["back"],
+                }
+        elif kind == "exercise_edit":
+            await self.repo.change_exercise(
+                state["exercise_id"], **{state["field"]: text}
+            )
+            self.state = state["back"]
+        elif kind == "search":
+            self.state = dict(state["back"], query=text.strip(), page=0)
+        elif kind == "zone":
+            zone = text.strip()
+            try:
+                ZoneInfo(zone)
+            except (ZoneInfoNotFoundError, ValueError):
+                raise CatalogError("Неизвестный часовой пояс IANA.") from None
+            await self.connection.execute(
+                account.update()
+                .where(account.c.id == self.owner["id"])
+                .values(zone=zone)
+            )
+            self.owner = dict(self.owner, zone=zone)
+            self.state = state["back"]
+        elif kind == "rest":
+            await self.change_rest(self.integer(text), state)
+            self.state = state["back"]
+        elif kind == "slot_move":
+            await self.repo.move_slot(state["slot_id"], self.integer(text))
+            self.state = state["back"]
+        elif kind == "set_custom":
+            await self.editor.append(state["editor_id"], [text])
+            draft = await self.editor.get(state["editor_id"])
+            self.state = dict(
+                state["back"], page=(len(draft["items"]) - 1) // 8, text_page=0
+            )
+        elif kind == "set_list":
+            values = await self.editor.preview(text)
+            self.state = {
+                "view": "preview",
+                "values": values,
+                "editor_id": state["editor_id"],
+                "back": state["back"],
+            }
+        elif kind == "set_number":
+            draft = await self.editor.get(state["editor_id"])
+            number = self.integer(text)
+            if not 1 <= number <= len(draft["items"]):
+                raise CatalogError("Укажите существующий номер подхода.")
+            self.state = {
+                "view": "set_actions",
+                "number": number,
+                "editor_id": state["editor_id"],
+                "back": state["back"],
+            }
+        elif kind in ("set_replace", "set_before", "set_after", "set_move"):
+            await self.editor.operation(
+                state["editor_id"],
+                kind.removeprefix("set_"),
+                state["number"],
+                value=text,
+                target=self.integer(text) if kind == "set_move" else None,
+            )
+            self.state = state.get("done", state["back"])
+        else:
+            raise CatalogError("Ввод уже закрыт. Откройте нужное действие заново.")
+        return "catalog.input"

@@ -356,7 +356,7 @@ async def test_only_one_live_poller_holds_advisory_lock(database):
     entered = asyncio.Event()
 
     class WaitingTransport(MemoryTransport):
-        async def get_updates(self, offset):
+        async def get_updates(self, offset, limit=100):
             entered.set()
             await asyncio.Event().wait()
 

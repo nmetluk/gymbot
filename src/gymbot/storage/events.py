@@ -15,6 +15,7 @@ async def write_event(
     owner_id=None,
     update_id=None,
     received_at=None,
+    context=None,
 ):
     event_id = uuid4()
     await connection.execute(
@@ -30,6 +31,7 @@ async def write_event(
             processed_at=now,
             outcome=outcome,
             reason=reason,
+            context=context or {},
         )
     )
     return event_id

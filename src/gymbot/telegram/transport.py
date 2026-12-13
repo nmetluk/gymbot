@@ -18,7 +18,7 @@ from aiogram.exceptions import (
     TelegramServerError,
     TelegramUnauthorizedError,
 )
-from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 
 from gymbot.safety import SafeError
 
@@ -44,11 +44,14 @@ class Outgoing:
     chat_id: int
     text: str
     menu: bool = False
+    keyboard: dict | None = None
+    message_id: int | None = None
 
 
 class Transport(Protocol):
     async def send(self, message: Outgoing) -> int: ...
-    async def get_updates(self, offset: int | None): ...
+    async def get_updates(self, offset: int | None, limit: int = 100): ...
+    async def answer_callback(self, identifier: str, reason: str): ...
 
 
 def menu_keyboard():
@@ -77,10 +80,12 @@ class MemoryTransport:
         self.outcomes = deque(outcomes)
         self.sent: list[Outgoing] = []
         self.poll_offsets = []
+        self.answers = []
+        self.messages = {}
 
-    async def get_updates(self, offset):
+    async def get_updates(self, offset, limit=100):
         self.poll_offsets.append(offset)
-        updates, self.updates = self.updates, []
+        updates, self.updates = self.updates[:limit], self.updates[limit:]
         return [
             update
             for update in updates
@@ -98,30 +103,56 @@ class MemoryTransport:
         if isinstance(outcome, Exception):
             raise outcome
         self.sent.append(message)
-        return len(self.sent)
+        identifier = message.message_id or len(self.sent)
+        self.messages[(message.chat_id, identifier)] = message
+        return identifier
+
+    async def answer_callback(self, identifier, reason):
+        self.answers.append((identifier, reason))
 
 
 class TelegramTransport:
     def __init__(self, bot: Bot):
         self.bot = bot
 
-    async def get_updates(self, offset):
+    async def get_updates(self, offset, limit=100):
         try:
             return await self.bot.get_updates(
-                offset=offset, timeout=25, limit=100, allowed_updates=["message"]
+                offset=offset,
+                timeout=25,
+                limit=limit,
+                allowed_updates=["message", "callback_query"],
             )
         except Exception:
             raise SafeError("Не удалось получить обновления Telegram.") from None
 
     async def send(self, message):
         try:
-            result = await self.bot.send_message(
-                chat_id=message.chat_id,
-                text=message.text,
-                reply_markup=menu_keyboard() if message.menu else None,
-                request_timeout=10,
+            markup = (
+                InlineKeyboardMarkup.model_validate(message.keyboard)
+                if message.keyboard
+                else (menu_keyboard() if message.menu else None)
             )
-            return result.message_id
+            if message.message_id is not None:
+                result = await self.bot.edit_message_text(
+                    chat_id=message.chat_id,
+                    message_id=message.message_id,
+                    text=message.text,
+                    reply_markup=markup,
+                    request_timeout=10,
+                )
+            else:
+                result = await self.bot.send_message(
+                    chat_id=message.chat_id,
+                    text=message.text,
+                    reply_markup=markup,
+                    request_timeout=10,
+                )
+            return (
+                result.message_id
+                if hasattr(result, "message_id")
+                else message.message_id
+            )
         except TelegramRetryAfter as error:
             raise TemporaryRefusal(error.retry_after) from None
         except (
@@ -142,3 +173,24 @@ class TelegramTransport:
         except Exception:
             # Сетевые ошибки, 5xx и неожиданные ответы могли случиться после отправки.
             raise UnknownDelivery() from None
+
+    async def answer_callback(self, identifier, reason):
+        message = (
+            "Откройте актуальную карточку."
+            if reason
+            in (
+                "stale",
+                "validation",
+                "error",
+                "unsupported",
+                "private_only",
+                "identity_mismatch",
+            )
+            else "Готово"
+        )
+        try:
+            await self.bot.answer_callback_query(
+                callback_query_id=identifier, text=message, request_timeout=2
+            )
+        except Exception:
+            raise SafeError("Не удалось подтвердить кнопку Telegram.") from None

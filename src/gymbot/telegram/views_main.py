@@ -1,0 +1,33 @@
+"""Представления каталога: main."""
+
+from gymbot.telegram.catalog_ui import Button, Screen, nav
+from gymbot.telegram.messages import MENU
+
+
+async def render(self, state):
+    view = state.get("view", "main")
+    if view == "main":
+        rows = [
+            [
+                nav("Мои программы", {"view": "programs"}),
+                nav("Мои упражнения", {"view": "exercises"}),
+            ],
+            [nav("Настройки", {"view": "settings"})],
+            [Button("Начать тренировку", "train")],
+            [
+                nav("История тренировок", {"view": "unavailable"}),
+                nav("Моя статистика", {"view": "unavailable"}),
+            ],
+        ]
+        draft = await self.editor.active()
+        if draft:
+            rows.insert(
+                0,
+                [
+                    nav(
+                        "Продолжить черновик",
+                        {"view": "editor", "id": str(draft["id"])},
+                    )
+                ],
+            )
+        return Screen(MENU, rows)

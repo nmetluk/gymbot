@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from gymbot.clock import SystemClock
 from gymbot.safety import Code, Outcome, emit, protected
 from gymbot.storage.events import write_event
-from gymbot.storage.schema import event, outbox, poll_cursor
+from gymbot.storage.schema import card, event, outbox, poll_cursor
 from gymbot.telegram.transport import Outgoing, PermanentRefusal, TemporaryRefusal
 
 
@@ -106,6 +106,20 @@ class Worker:
             )
             if job is None:
                 return None
+            bound_message_id = None
+            if job["card_id"]:
+                panel = (
+                    (
+                        await connection.execute(
+                            sa.select(card)
+                            .where(card.c.id == job["card_id"])
+                            .with_for_update()
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                bound_message_id = panel["message_id"]
             token = uuid4()
             await connection.execute(
                 outbox.update()
@@ -118,7 +132,12 @@ class Worker:
                 )
             )
             await self._record(connection, job, "attempt")
-            return dict(job, lease_token=token, attempts=job["attempts"] + 1)
+            return dict(
+                job,
+                lease_token=token,
+                attempts=job["attempts"] + 1,
+                bound_message_id=bound_message_id,
+            )
 
     @protected(Code.DELIVERY)
     async def run_once(self):
@@ -128,7 +147,15 @@ class Worker:
         message_id, delay = None, 1
         try:
             message_id = await asyncio.wait_for(
-                self.transport.send(Outgoing(job["chat_id"], job["text"], job["menu"])),
+                self.transport.send(
+                    Outgoing(
+                        job["chat_id"],
+                        job["text"],
+                        job["menu"],
+                        job["keyboard"],
+                        job["bound_message_id"],
+                    )
+                ),
                 timeout=10,
             )
             if not isinstance(message_id, int) or message_id <= 0:
@@ -140,7 +167,12 @@ class Worker:
         except PermanentRefusal:
             status = "failed"
         except Exception:
-            status = "uncertain"
+            status = (
+                "retry"
+                if job["bound_message_id"] and job["attempts"] < 5
+                else "uncertain"
+            )
+            delay = min(2 ** job["attempts"], 30)
         now = self.clock.now()
         async with self.engine.begin() as connection:
             current = (
@@ -173,6 +205,16 @@ class Worker:
                     available_at=now + timedelta(seconds=delay),
                 )
             )
+            if status == "sent" and job["card_id"]:
+                await connection.execute(
+                    card.update()
+                    .where(
+                        card.c.id == job["card_id"],
+                        card.c.generation == job["card_generation"],
+                        card.c.message_id.is_(None),
+                    )
+                    .values(message_id=message_id)
+                )
             await self._record(connection, job, status)
         emit(
             Code.DELIVERY,

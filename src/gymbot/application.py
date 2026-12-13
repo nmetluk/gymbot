@@ -7,17 +7,16 @@ import sqlalchemy as sa
 from aiogram.types import Update
 from sqlalchemy.dialects.postgresql import insert
 
+from gymbot.catalog.dialogue import Catalogue
+from gymbot.catalog.journal import navigation_context
+from gymbot.catalog.panels import present, resolve
+from gymbot.catalog.repository import CatalogError
 from gymbot.clock import SystemClock
+from gymbot.domain import InputError
 from gymbot.safety import Code, Outcome, emit, protected
 from gymbot.storage.events import write_event
 from gymbot.storage.schema import account, dialog, outbox, poll_cursor, processed_update
-from gymbot.telegram.messages import (
-    EMPTY_PLAN,
-    INTRODUCTION,
-    MENU,
-    NOT_READY,
-    PRIVATE_ONLY,
-)
+from gymbot.telegram.messages import INTRODUCTION, PRIVATE_ONLY
 
 # Telegram может переиспользовать ID спустя неделю по своему времени.
 # Получение могло запоздать до 24 ч; ещё сутки запаса покрывают long polling
@@ -111,85 +110,216 @@ class Application:
                 )
                 return "duplicate"
 
-            owner_id = None
-            response = None
+            owner_id, response, panel = None, None, None
             show_menu = False
             reason = "unsupported"
-            message = update.message
-            if message and message.from_user and not message.from_user.is_bot:
+            callback = update.callback_query
+            event_kind = "callback.received" if callback else "update.received"
+            event_context = {}
+            message = callback.message if callback else update.message
+            sender = (
+                callback.from_user
+                if callback
+                else (message.from_user if message else None)
+            )
+            if message and sender and not sender.is_bot:
                 if message.chat.type != "private":
-                    reason, response = "private_only", PRIVATE_ONLY
-                elif message.chat.id != message.from_user.id:
+                    reason = "private_only"
+                    response = PRIVATE_ONLY if not callback else None
+                elif message.chat.id != sender.id:
                     reason = "identity_mismatch"
                 else:
-                    owner_id = await connection.scalar(
-                        insert(account)
-                        .values(
-                            id=uuid4(),
-                            telegram_user_id=message.from_user.id,
-                            private_chat_id=message.chat.id,
-                            created_at=now,
-                        )
-                        .on_conflict_do_nothing(
-                            index_elements=[account.c.telegram_user_id]
-                        )
-                        .returning(account.c.id)
-                    )
-                    first = owner_id is not None
-                    if not first:
+                    owner_id = None
+                    unsupported = not callback and message.text is None
+                    if not callback and not unsupported:
                         owner_id = await connection.scalar(
-                            sa.select(account.c.id).where(
-                                account.c.telegram_user_id == message.from_user.id
+                            insert(account)
+                            .values(
+                                id=uuid4(),
+                                telegram_user_id=sender.id,
+                                private_chat_id=message.chat.id,
+                                created_at=now,
+                            )
+                            .on_conflict_do_nothing(
+                                index_elements=[account.c.telegram_user_id]
+                            )
+                            .returning(account.c.id)
+                        )
+                    first = owner_id is not None
+                    owner = (
+                        (
+                            await connection.execute(
+                                sa.select(account)
+                                .where(
+                                    account.c.telegram_user_id == sender.id,
+                                )
+                                .with_for_update()
                             )
                         )
-                    text = message.text or ""
-                    command = text.split(" ", 1)[0]
-                    if command == "/start":
-                        reason, response, show_menu = (
-                            "start",
-                            MENU,
-                            True,
+                        .mappings()
+                        .first()
+                    )
+                    if owner is not None and not unsupported:
+                        owner_id = owner["id"]
+                        created_dialog = await connection.scalar(
+                            insert(dialog)
+                            .values(
+                                owner_id=owner_id,
+                                chat_id=message.chat.id,
+                                step="menu",
+                            )
+                            .on_conflict_do_nothing()
+                            .returning(dialog.c.owner_id)
                         )
-                    elif command == "/train" or text == "Начать тренировку":
-                        reason, response = "empty_plan", EMPTY_PLAN
+                        current = (
+                            (
+                                await connection.execute(
+                                    sa.select(dialog)
+                                    .where(
+                                        dialog.c.owner_id == owner_id,
+                                    )
+                                    .with_for_update()
+                                )
+                            )
+                            .mappings()
+                            .one()
+                        )
+                        source_state = current["state"]
+                        catalogue = Catalogue(connection, owner, source_state)
+                        action, action_payload = None, {}
+                        valid_callback = not callback
+                        try:
+                            async with connection.begin_nested():
+                                if callback:
+                                    key = await resolve(connection, callback, owner_id)
+                                    valid_callback = True
+                                    action, action_payload = (
+                                        key["action"],
+                                        key["payload"],
+                                    )
+                                    event_kind = "catalog." + key["action"]
+                                    event_context = {
+                                        name: key["payload"][name]
+                                        for name in (
+                                            "program_id",
+                                            "exercise_id",
+                                            "slot_id",
+                                            "editor_id",
+                                        )
+                                        if key["payload"].get(name)
+                                    }
+                                    reason = await catalogue.execute(
+                                        key["action"], key["payload"]
+                                    )
+                                else:
+                                    text = message.text or ""
+                                    if text.split(" ", 1)[0] in ("/start", "/train"):
+                                        text = text.split(" ", 1)[0]
+                                    if current["state"].get(
+                                        "view"
+                                    ) == "input" and not text.startswith("/"):
+                                        event_kind = (
+                                            "catalog.input." + current["state"]["kind"]
+                                        )
+                                    reason = await catalogue.execute(text=text)
+                                screen = await catalogue.render()
+                                context_field = {
+                                    "program": "program_id",
+                                    "slot": "slot_id",
+                                    "exercise": "exercise_id",
+                                    "editor": "editor_id",
+                                }.get(catalogue.state.get("view"))
+                                if context_field and catalogue.state.get("id"):
+                                    event_context[context_field] = catalogue.state["id"]
+                        except (CatalogError, InputError) as error:
+                            reason = "validation" if valid_callback else "stale"
+                            catalogue = Catalogue(connection, owner, current["state"])
+                            if valid_callback:
+                                try:
+                                    screen = await catalogue.render()
+                                except CatalogError:
+                                    catalogue.state = {"view": "main"}
+                                    screen = await catalogue.render()
+                                screen.text = str(error) + "\n\n" + screen.text
+                        event_context.update(
+                            navigation_context(
+                                source_state,
+                                catalogue.state,
+                                action,
+                                action_payload,
+                                reason,
+                            )
+                        )
+                        if valid_callback:
+                            if first:
+                                screen.text = INTRODUCTION + screen.text
+                            panel = await present(connection, owner, screen)
+                            response = screen.text
+                            show_menu = reason == "start"
+                            await connection.execute(
+                                dialog.update()
+                                .where(dialog.c.owner_id == owner_id)
+                                .values(
+                                    state=catalogue.state,
+                                    step=catalogue.state.get("view", "main"),
+                                    version=current["version"]
+                                    + (created_dialog is None),
+                                )
+                            )
+                        await connection.execute(
+                            processed_update.update()
+                            .where(
+                                processed_update.c.bot_id == self.bot_id,
+                                processed_update.c.update_id == update.update_id,
+                            )
+                            .values(owner_id=owner_id)
+                        )
+                    elif unsupported:
+                        owner_id = owner["id"] if owner else None
+                        reason = "unsupported_type"
+                        event_kind = "update.unsupported"
+                        response = (
+                            "Отправьте текст. Для очистки описания "
+                            "используйте кнопку «Очистить описание»."
+                        )
+                        if owner_id:
+                            source_state = await connection.scalar(
+                                sa.select(dialog.c.state).where(
+                                    dialog.c.owner_id == owner_id
+                                )
+                            )
+                            event_context = navigation_context(
+                                source_state or {}, source_state or {}, None, {}, reason
+                            )
+                            await connection.execute(
+                                processed_update.update()
+                                .where(
+                                    processed_update.c.bot_id == self.bot_id,
+                                    processed_update.c.update_id == update.update_id,
+                                )
+                                .values(owner_id=owner_id)
+                            )
                     else:
-                        reason, response = "not_available", NOT_READY
-                    if first:
-                        response = INTRODUCTION + response
-                    await connection.execute(
-                        insert(dialog)
-                        .values(
-                            owner_id=owner_id,
-                            chat_id=message.chat.id,
-                            step="menu",
-                        )
-                        .on_conflict_do_update(
-                            index_elements=[dialog.c.owner_id],
-                            set_={
-                                "step": "menu",
-                                "version": dialog.c.version + 1,
-                            },
-                        )
-                    )
-                    await connection.execute(
-                        processed_update.update()
-                        .where(
-                            processed_update.c.bot_id == self.bot_id,
-                            processed_update.c.update_id == update.update_id,
-                        )
-                        .values(owner_id=owner_id)
-                    )
+                        reason = "stale"
 
             event_id = await write_event(
                 connection,
                 bot_id=self.bot_id,
-                kind="update.received",
+                kind=event_kind,
+                context=event_context,
                 source="telegram",
                 now=now,
                 owner_id=owner_id,
                 update_id=update.update_id,
                 received_at=received_at,
-                outcome="accepted" if owner_id else "rejected",
+                outcome="cancelled"
+                if reason == "editor.cancelled"
+                else (
+                    "accepted"
+                    if owner_id
+                    and reason not in ("stale", "validation", "unsupported_type")
+                    else "rejected"
+                ),
                 reason=reason,
             )
             if response is not None:
@@ -201,6 +331,10 @@ class Application:
                         semantic_key=f"reply:{event_id}",
                         text=response,
                         menu=show_menu,
+                        card_id=panel["id"] if panel else None,
+                        card_generation=panel["generation"] if panel else None,
+                        keyboard=panel["keyboard"] if panel else None,
+                        version=panel["version"] if panel else 1,
                         available_at=now,
                         delivery_epoch=cursor["delivery_epoch"],
                     )
