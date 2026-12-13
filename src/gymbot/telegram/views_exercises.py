@@ -1,11 +1,30 @@
 """Представления каталога: exercises."""
 
 from gymbot.storage.schema import exercise
-from gymbot.telegram.catalog_ui import Button, Screen, nav, prompt
+from gymbot.telegram.catalog_ui import Button, Screen, nav, page_links, prompt
 
 
 async def render(self, state):
     view = state.get("view", "main")
+    if view == "exercise_slots":
+        entry = await self.repo.get(exercise, state["id"])
+        positions, total, state["page"] = await self.repo.exercise_positions(
+            entry["id"], state.get("page", 0)
+        )
+        rows = [
+            [
+                nav(
+                    f"№{slot['number']} · позиция {slot['position']} · {slot['name']}",
+                    {"view": "slot", "id": str(slot["id"]), "back": dict(state)},
+                )
+            ]
+            for slot in positions
+        ]
+        rows.extend(page_links(state, total))
+        rows.append([nav("Назад", state["back"])])
+        return Screen(
+            f"{entry['name']} · Выберите позицию программы. Найдено: {total}.", rows
+        )
     if view == "exercise":
         entry = await self.repo.get(exercise, state["id"])
         rows = [
@@ -49,9 +68,24 @@ async def render(self, state):
             ],
             [nav("Назад", state.get("back", {"view": "exercises"}))],
         ]
+        count = await self.repo.affected_count(entry["id"])
+        if count:
+            rows.insert(
+                0,
+                [
+                    nav(
+                        "Редактировать подходы",
+                        {
+                            "view": "exercise_slots",
+                            "id": state["id"],
+                            "back": dict(state),
+                        },
+                    )
+                ],
+            )
         return Screen(
             f"№{entry['number']}. {entry['name']}\n{entry['description']}\n"
-            f"Программ: {await self.repo.affected_count(entry['id'])}",
+            f"Программ: {count}",
             rows,
         )
     if view == "shared":

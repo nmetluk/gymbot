@@ -25,6 +25,12 @@ class Catalogue:
         self.reports = Reports(self)
         self.erase_requested = False
 
+    @staticmethod
+    def editor_screen(state):
+        return state.get("view") == "editor" or bool(
+            state.get("editor_id") or state.get("context", {}).get("editor_id")
+        )
+
     async def check_context(self, context):
         for table, field, key in (
             (program, "program_id", "expected_program"),
@@ -142,6 +148,7 @@ class Catalogue:
             "repeat",
             "pop",
             "save",
+            "save_confirmed",
             "cancel_editor",
             "set_copy",
             "set_delete",
@@ -156,11 +163,14 @@ class Catalogue:
                 await self.editor.append(draft["id"], [draft["items"][-1]["raw"]])
             elif action == "pop":
                 await self.editor.operation(draft["id"], "delete", len(draft["items"]))
-            elif action == "save":
-                self.state = await self.editor.save(draft["id"])
+            elif action in ("save", "save_confirmed"):
+                self.state = await self.editor.save(
+                    draft["id"], confirmation=data.get("confirmation")
+                )
                 return "editor.saved"
             elif action == "cancel_editor":
-                self.state = await self.editor.cancel(draft["id"])
+                back = await self.editor.cancel(draft["id"])
+                self.state = data.get("after_cancel", back)
                 return "editor.cancelled"
             elif action in ("set_copy", "set_delete"):
                 await self.editor.operation(

@@ -74,8 +74,8 @@ async def render(self, state):
             ],
             [nav("Назад", state.get("back", {"view": "programs"}))],
         ]
-        draft = await self.editor.active()
-        if draft:
+        draft = await self.editor.pending()
+        if draft and draft["program_id"] == plan["id"]:
             rows.insert(
                 0,
                 [

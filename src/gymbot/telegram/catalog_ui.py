@@ -99,6 +99,9 @@ class Views:
             "exercise": views_exercises,
             "shared": views_exercises,
             "editor": views_editor,
+            "editor_busy": views_editor,
+            "editor_conflict": views_editor,
+            "exercise_slots": views_exercises,
             "set_actions": views_editor,
             "preview": views_editor,
         }

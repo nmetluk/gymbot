@@ -8,6 +8,7 @@ from aiogram.types import Update
 from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.catalog.dialogue import Catalogue
+from gymbot.catalog.editor import EditorConflict
 from gymbot.catalog.journal import navigation_context
 from gymbot.catalog.panels import present, resolve
 from gymbot.catalog.rendering import clear_notices
@@ -311,6 +312,10 @@ class Application:
                                         )
                                     )
                                     return "account.deleted"
+                                if catalogue.editor_screen(
+                                    source_state
+                                ) and not catalogue.editor_screen(catalogue.state):
+                                    await catalogue.editor.pending()
                                 screen = await catalogue.render()
                                 work_panels = await catalogue.work.prepared()
                                 work_change = catalogue.work.repo.changed
@@ -398,6 +403,14 @@ class Application:
                             catalogue = Catalogue(
                                 connection, owner, clear_notices(current["state"]), now
                             )
+                            if isinstance(error, EditorConflict):
+                                catalogue.state = {
+                                    "view": error.view,
+                                    "editor_id": error.editor_id,
+                                    "back": catalogue.state["back"]
+                                    if catalogue.state.get("view") == error.view
+                                    else catalogue.state,
+                                }
                             if valid_callback:
                                 try:
                                     screen = await catalogue.render()
