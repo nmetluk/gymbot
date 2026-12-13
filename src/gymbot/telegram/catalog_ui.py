@@ -24,6 +24,7 @@ class Screen:
 def nav(label, state):
     semantic = {
         "Назад": "back",
+        "На главную": "home",
         "Нет, назад": "back",
         "←": "page",
         "→": "page",

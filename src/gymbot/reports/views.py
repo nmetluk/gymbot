@@ -27,7 +27,7 @@ class ReportViews(ScreenTools):
     async def render(self):
         s, repo = self.state, self.repo
         step = s["step"]
-        main = nav("Главное меню", {"view": "main"})
+        main = nav("На главную", {"view": "main"})
         if step == "history":
             entries, has_more = await repo.listing(s)
             lines = ["История тренировок — " + repo.owner["zone"]]

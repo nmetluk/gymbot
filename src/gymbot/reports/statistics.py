@@ -85,7 +85,7 @@ class StatisticsViews(ScreenTools):
                         nav("По упражнениям", dict(s, step="exercises", page=0)),
                         nav("Рекорды", dict(s, step="records", page=0)),
                     ],
-                    [nav("Главное меню", {"view": "main"})],
+                    [nav("На главную", {"view": "main"})],
                 ],
             )
         if s["step"] == "records":

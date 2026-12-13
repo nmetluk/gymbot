@@ -27,6 +27,7 @@ SCREENS = frozenset(
 NAVIGATION = frozenset(
     {
         "open",
+        "home",
         "back",
         "page",
         "text_page",

@@ -10,7 +10,7 @@ from gymbot.clock import SystemClock
 from gymbot.domain import Field, validate_field
 from gymbot.reports.dialogue import Reports
 from gymbot.storage.schema import account, exercise, plan_slot, program
-from gymbot.telegram.catalog_ui import Button, Views
+from gymbot.telegram.catalog_ui import Button, Views, nav
 from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.workouts.dialogue import WorkoutDialogue
 
@@ -66,6 +66,10 @@ class Catalogue:
                     )
                 ]
             )
+        if self.state.get("view", "main") != "main" and not any(
+            b.text == "На главную" for row in screen.rows for b in row
+        ):
+            screen.rows.append([nav("На главную", {"view": "main"})])
         return screen
 
     def finalize(self, screen):
