@@ -646,3 +646,135 @@ async def test_known_timer_deadline_inside_maintenance_interval_is_not_delayed(
         assert (await rows(database, work_timer))[0]["status"] == "sent"
     finally:
         await c.worker.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("new_pause", [False, True])
+async def test_prepare_overlaps_rate_interval_but_admission_obeys_budget(
+    database, new_pause
+):
+    await seed(database)
+    clock, wire = Clock(), MemoryTransport()
+    worker = Worker(database, BOT, wire, clock)
+    prepared, release = asyncio.Event(), asyncio.Event()
+    try:
+        await worker.start()
+        boundary = clock.now() + timedelta(milliseconds=40)
+        async with database.begin() as c:
+            await c.execute(
+                delivery_budget.update()
+                .where(delivery_budget.c.bot_id == BOT, delivery_budget.c.chat_id == 0)
+                .values(next_at=boundary)
+            )
+        real = worker._preflight
+
+        async def hold(claimed):
+            job = await real(claimed)
+            prepared.set()
+            await release.wait()
+            return job
+
+        worker._preflight = hold
+        task = asyncio.create_task(worker.run_once())
+        await asyncio.wait_for(prepared.wait(), 2)
+        assert clock.now() < boundary and not wire.sent
+        assert database.pool.checkedout() == 0
+        assert not worker.lifecycle.send_owned
+        async with database.begin() as c:
+            reserved = (
+                (await c.execute(sa.select(outbox).where(outbox.c.chat_id == 1101)))
+                .mappings()
+                .one()
+            )
+            assert not reserved["dispatch_admitted"] and reserved["attempts"] == 0
+            if new_pause:
+                await c.execute(
+                    delivery_budget.update()
+                    .where(
+                        delivery_budget.c.bot_id == BOT, delivery_budget.c.chat_id == 0
+                    )
+                    .values(paused_until=boundary + timedelta(seconds=60))
+                )
+        clock.value = boundary
+        release.set()
+        await task
+        assert bool(wire.sent) is not new_pause
+        if new_pause:
+            async with database.connect() as c:
+                row = (
+                    (await c.execute(sa.select(outbox).where(outbox.c.chat_id == 1101)))
+                    .mappings()
+                    .one()
+                )
+            assert row["status"] == "queued" and row["attempts"] == 0
+    finally:
+        release.set()
+        if "task" in locals():
+            await asyncio.gather(task, return_exceptions=True)
+        await worker.close()
+
+
+@pytest.mark.asyncio
+async def test_short_slot_wait_keeps_prepared_reserve_without_gate_or_attempt(database):
+    await seed(database)
+    clock, wire = Clock(), MemoryTransport()
+    worker = Worker(database, BOT, wire, clock)
+    waiting, resume = asyncio.Event(), asyncio.Event()
+    waiting_slot = False
+    try:
+        await worker.start()
+        claimed = await worker._claim()
+        job = await worker._preflight(claimed)
+        boundary = clock.now() + timedelta(milliseconds=40)
+        async with database.begin() as c:
+            identifier = await c.scalar(
+                sa.select(event.c.correlation_id).where(event.c.id == job["event_id"])
+            )
+            await c.execute(
+                delivery_budget.update()
+                .where(delivery_budget.c.bot_id == BOT, delivery_budget.c.chat_id == 0)
+                .values(next_at=boundary)
+            )
+        real_admit, real_release = worker._admit, worker.lifecycle.release_send
+
+        async def admit(frame):
+            nonlocal waiting_slot
+            result = await real_admit(frame)
+            waiting_slot = bool(result and result.get("wait_until"))
+            return result
+
+        async def release():
+            await real_release()
+            if waiting_slot:
+                waiting.set()
+                await resume.wait()
+
+        worker._admit, worker.lifecycle.release_send = admit, release
+        task = asyncio.create_task(
+            worker._dispatch_prepared(job, identifier, clock.now())
+        )
+        await asyncio.wait_for(waiting.wait(), 2)
+        assert not worker.lifecycle.send_owned and database.pool.checkedout() == 0
+        async with database.connect() as c:
+            reserved = (
+                (await c.execute(sa.select(outbox).where(outbox.c.id == job["id"])))
+                .mappings()
+                .one()
+            )
+        assert reserved["status"] == "sending"
+        assert reserved["lease_token"] == claimed["lease_token"]
+        assert reserved["attempts"] == 0 and not reserved["dispatch_admitted"]
+        clock.value = boundary
+        resume.set()
+        assert await asyncio.wait_for(task, 2)
+        assert [msg.chat_id for msg in wire.sent] == [1101]
+        async with database.connect() as c:
+            attempts = await c.scalar(
+                sa.select(outbox.c.attempts).where(outbox.c.id == job["id"])
+            )
+        assert attempts == 1
+    finally:
+        resume.set()
+        if "task" in locals():
+            await asyncio.gather(task, return_exceptions=True)
+        await worker.close()

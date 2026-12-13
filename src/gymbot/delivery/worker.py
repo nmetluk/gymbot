@@ -142,7 +142,12 @@ class Worker:
             )
             if common is None:
                 common = await budget(c, self.bot_id, 0)
-            if max(common["next_at"], common["paused_until"]) > now:
+            # Готовим следующий резерв во время короткого rate-интервала.
+            # Известную 429 не обходим; долгий будущий slot не арендуем заранее.
+            if (
+                common["paused_until"] > now
+                or common["next_at"] > now + MAINTENANCE_INTERVAL
+            ):
                 return None
             candidates = await ready_heads(c, self.bot_id, now, self.lifecycle.epoch)
             settled = False
@@ -229,7 +234,12 @@ class Worker:
                         lease_until=now + timedelta(seconds=LEASE_SECONDS),
                     )
                 )
-                return dict(job, lease_token=token, dispatch_admitted=False)
+                return dict(
+                    job,
+                    lease_token=token,
+                    dispatch_admitted=False,
+                    dispatch_not_before=common["next_at"],
+                )
             return dict(skipped=True) if settled else None
 
     async def _preflight(self, claimed):
@@ -441,17 +451,37 @@ class Worker:
                 )
             if identifier is None:
                 return True
+            return await self._dispatch_prepared(
+                job, identifier, claimed["dispatch_not_before"]
+            )
+
+    async def _dispatch_prepared(self, job, identifier, not_before):
+        # До четверти секунды держим только устойчивый резерв: без SQL/gate.
+        # Это конвейер подготовки, а не новый HTTP-attempt или горячий requeue.
+        deadline = perf_counter() + MAINTENANCE_INTERVAL.total_seconds()
+        while True:
+            delay = (not_before - self.clock.now()).total_seconds()
+            if delay > 0:
+                await asyncio.sleep(min(delay, max(0, deadline - perf_counter())))
             if not await self.lifecycle.acquire_send():
-                await self._return_unstarted(job, "send_gate_busy")
-                return False
+                if not self.lifecycle.alive or perf_counter() >= deadline:
+                    await self._return_unstarted(job, "send_gate_busy")
+                    return False
+                await asyncio.sleep(0.005)
+                continue
             try:
                 admitted = await self._admit(job)
                 if not admitted:
                     return False
-                with correlated(identifier):
-                    return await self._deliver(admitted)
+                not_before = admitted.get("wait_until")
+                if not_before is None:
+                    with correlated(identifier):
+                        return await self._deliver(admitted)
             finally:
                 await complete(self.lifecycle.release_send())
+            if perf_counter() >= deadline:
+                await self._return_unstarted(job, "rate_slot_wait")
+                return False
 
     async def _defer(self, c, job, now, until, reason):
         await c.execute(
@@ -543,6 +573,14 @@ class Worker:
                 chat["paused_until"],
             )
             if until > now:
+                if (
+                    common["paused_until"] <= now
+                    and chat["paused_until"] <= now
+                    and until <= now + MAINTENANCE_INTERVAL
+                ):
+                    # Никаких прав отправки/attempts: caller отпустит gate и
+                    # переждёт короткий slot, сохранив подготовленный резерв.
+                    return {"wait_until": until}
                 await self._defer(c, job, now, until, "admission_pause")
                 return False
             await c.execute(
