@@ -25,6 +25,7 @@ from gymbot.storage.schema import (
     work_slot,
     work_timer,
 )
+from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.telegram.messages import INTRODUCTION, PRIVATE_ONLY
 
 # Telegram может переиспользовать ID спустя неделю по своему времени.
@@ -263,7 +264,7 @@ class Application:
                                             "reports.input"
                                             if source_state.get("step")
                                             in {"note_input", "fact_input"}
-                                            and not text.startswith("/")
+                                            and text not in KNOWN_COMMANDS
                                             else "reports.open"
                                         )
                                     elif action == "navigate":
@@ -328,19 +329,20 @@ class Application:
                                             event_context[page_field] = current_report[
                                                 page_field
                                             ]
-                                    if isinstance(source_state.get("version"), int):
-                                        event_context["expected_revision"] = (
-                                            source_state["version"]
+                                if source_state.get("view") == "reports" and isinstance(
+                                    source_state.get("version"), int
+                                ):
+                                    event_context["expected_revision"] = source_state[
+                                        "version"
+                                    ]
+                                    if reason in {
+                                        "reports.note_save",
+                                        "reports.note_delete",
+                                        "reports.corrected_recomputed",
+                                    }:
+                                        event_context["result_revision"] = (
+                                            source_state["version"] + 1
                                         )
-                                        if reason in {
-                                            "reports.note_save",
-                                            "reports.note_delete",
-                                            "reports.corrected_recomputed",
-                                        }:
-                                            event_context["result_revision"] = (
-                                                source_state["version"] + 1
-                                            )
-
                                 context_field = {
                                     "program": "program_id",
                                     "slot": "slot_id",

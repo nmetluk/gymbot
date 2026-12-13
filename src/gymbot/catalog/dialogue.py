@@ -10,7 +10,7 @@ from gymbot.domain import Field, validate_field
 from gymbot.reports.dialogue import Reports
 from gymbot.storage.schema import account, exercise, plan_slot, program
 from gymbot.telegram.catalog_ui import Button, Views, nav
-from gymbot.telegram.text_pages import pages
+from gymbot.telegram.text_pages import pages, units
 from gymbot.workouts.dialogue import WorkoutDialogue
 
 
@@ -64,7 +64,11 @@ class Catalogue:
                     )
                 ]
             )
-        content = pages(screen.text)
+        if self.state.get("view") == "reports" and units(screen.text) <= 4096:
+            return screen
+        content = pages(
+            screen.text, limit=4096 if self.state.get("view") == "reports" else 3800
+        )
         page = max(0, min(self.state.get("text_page", 0), len(content) - 1))
         self.state["text_page"] = page
         if len(content) > 1:

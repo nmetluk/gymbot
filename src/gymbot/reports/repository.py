@@ -1,5 +1,7 @@
 """Выборки снимков и правки R в общей транзакции Telegram-входа."""
 
+from datetime import datetime
+
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
@@ -49,11 +51,23 @@ class ReportsRepository:
 
     async def listing(self, state):
         conditions = self.conditions(state)
-        total = await self.c.scalar(
-            sa.select(sa.func.count()).select_from(workout).where(*conditions)
-        )
-        page = max(0, min(state.get("page", 0), max(0, (total - 1) // 8)))
-        state["page"] = page
+        scope = [
+            state.get("program_id"),
+            state.get("period"),
+            state.get("offset", 0),
+            self.owner["zone"],
+        ]
+        if state.get("history_scope") != scope:
+            state.update(history_scope=scope, anchor=None, cursor=None, trail=[])
+        state["page"] = len(state.get("trail", []))
+        identity = sa.tuple_(workout.c.started_at, workout.c.id)
+        for name, operation in (("anchor", "le"), ("cursor", "lt")):
+            if state.get(name):
+                stamp, identifier = state[name]
+                boundary = (datetime.fromisoformat(stamp), uid(identifier))
+                conditions.append(
+                    identity <= boundary if operation == "le" else identity < boundary
+                )
         done = (
             sa.select(sa.func.count())
             .select_from(work_set.join(work_slot, work_slot.c.id == work_set.c.slot_id))
@@ -66,15 +80,19 @@ class ReportsRepository:
                 await self.c.execute(
                     sa.select(workout, done.label("done_count"))
                     .where(*conditions)
-                    .order_by(workout.c.started_at.desc(), workout.c.id)
-                    .offset(page * 8)
-                    .limit(8)
+                    .order_by(workout.c.started_at.desc(), workout.c.id.desc())
+                    .limit(9)
                 )
             )
             .mappings()
             .all()
         )
-        return entries, total
+        if entries and not state.get("anchor"):
+            state["anchor"] = [
+                entries[0]["started_at"].isoformat(),
+                str(entries[0]["id"]),
+            ]
+        return entries[:8], len(entries) > 8
 
     async def entries(self):
         works = (
@@ -95,7 +113,9 @@ class ReportsRepository:
         slots = (
             (
                 await self.c.execute(
-                    sa.select(work_slot).where(work_slot.c.owner_id == self.owner["id"])
+                    sa.select(work_slot)
+                    .where(work_slot.c.owner_id == self.owner["id"])
+                    .order_by(work_slot.c.workout_id, work_slot.c.position)
                 )
             )
             .mappings()
@@ -107,6 +127,11 @@ class ReportsRepository:
                     sa.select(work_set)
                     .join(work_slot, work_set.c.slot_id == work_slot.c.id)
                     .where(work_slot.c.owner_id == self.owner["id"])
+                    .order_by(
+                        work_slot.c.workout_id,
+                        work_slot.c.position,
+                        work_set.c.position,
+                    )
                 )
             )
             .mappings()
@@ -145,6 +170,7 @@ class ReportsRepository:
                     .where(
                         work_slot.c.workout_id == workout.c.id,
                         work_slot.c.exercise_id == exercise_id,
+                        work_slot.c.owner_id == self.owner["id"],
                         work_set.c.status == "done",
                     )
                 ),
@@ -181,6 +207,11 @@ class ReportsRepository:
         )
         await self.work.touch(slot["id"])
         await self.work.record(work, "history_corrected")
+        from gymbot.reports.refresh import active_cards
+
+        self.work.report_panels.extend(
+            await active_cards(self.work, slot["exercise_id"])
+        )
         self.work.recomputed_records = sum(
             len(v) for v in (await self.achievements()).values()
         )

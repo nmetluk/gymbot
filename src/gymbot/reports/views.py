@@ -29,7 +29,7 @@ class ReportViews(ScreenTools):
         step = s["step"]
         main = nav("Главное меню", {"view": "main"})
         if step == "history":
-            entries, total = await repo.listing(s)
+            entries, has_more = await repo.listing(s)
             lines = ["История тренировок — " + repo.owner["zone"]]
             rows = []
             for work in entries:
@@ -58,16 +58,36 @@ class ReportViews(ScreenTools):
                 )
             if not entries:
                 lines.append("Нет занятий за выбранный период.")
-            if s["page"]:
-                rows.append([nav("←", dict(s, page=s["page"] - 1))])
-            if (s["page"] + 1) * 8 < total:
-                rows.append([nav("→", dict(s, page=s["page"] + 1))])
+            trail = s.get("trail", [])
+            if trail:
+                rows.append([nav("←", dict(s, cursor=trail[-1], trail=trail[:-1]))])
+            if has_more:
+                last = entries[-1]
+                cursor = [last["started_at"].isoformat(), str(last["id"])]
+                rows.append(
+                    [nav("→", dict(s, cursor=cursor, trail=trail + [s.get("cursor")]))]
+                )
             rows += self.periods(s)
             rows += [
                 [link("Фильтр программы", "programs", back=dict(s))],
                 [
-                    nav("Все периоды", dict(s, period=None, page=0)),
-                    nav("Все программы", dict(s, program_id=None, page=0)),
+                    nav(
+                        "Все периоды",
+                        dict(
+                            s, period=None, page=0, anchor=None, cursor=None, trail=[]
+                        ),
+                    ),
+                    nav(
+                        "Все программы",
+                        dict(
+                            s,
+                            program_id=None,
+                            page=0,
+                            anchor=None,
+                            cursor=None,
+                            trail=[],
+                        ),
+                    ),
                 ],
                 [main],
             ]
@@ -86,7 +106,19 @@ class ReportViews(ScreenTools):
                 await repo.c.execute(query.offset(s.get("page", 0) * 8).limit(9))
             ).all()
             rows = [
-                [nav(name, dict(s["back"], program_id=str(identifier), page=0))]
+                [
+                    nav(
+                        name,
+                        dict(
+                            s["back"],
+                            program_id=str(identifier),
+                            page=0,
+                            anchor=None,
+                            cursor=None,
+                            trail=[],
+                        ),
+                    )
+                ]
                 for identifier, name in entries[:8]
             ]
             if s.get("page", 0):

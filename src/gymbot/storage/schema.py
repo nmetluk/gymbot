@@ -669,3 +669,18 @@ work_note = sa.Table(
     ),
     sa.CheckConstraint("version > 0", name="work_note_version"),
 )
+
+
+sa.Index(
+    "work_slot_exercise_workout",
+    work_slot.c.owner_id,
+    work_slot.c.exercise_id,
+    work_slot.c.workout_id,
+)
+sa.Index(
+    "workout_program_history",
+    workout.c.owner_id,
+    workout.c.program_id,
+    workout.c.started_at,
+    workout.c.id,
+)

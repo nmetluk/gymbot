@@ -8,6 +8,7 @@ from gymbot.reports.repository import ReportsRepository
 from gymbot.reports.ui import state
 from gymbot.reports.views import ReportViews
 from gymbot.storage.schema import work_set, workout
+from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.workouts.repository import uid
 
 
@@ -42,7 +43,7 @@ class Reports:
             current.get("view") == "reports"
             and current.get("step") in {"note_input", "fact_input"}
             and text is not None
-            and not text.startswith("/")
+            and text not in KNOWN_COMMANDS
         ):
             return await self.input(text)
         if (

@@ -279,6 +279,15 @@ async def test_comments_create_edit_cancel_delete_and_isolation(database, scope)
     await c.click("Да, удалить комментарий")
     note = (await rows(database, work_note))[0]
     assert note["text"] is None and note["version"] == 3
+    journal = [
+        e
+        for e in await rows(database, event)
+        if e["reason"] in {"reports.note_save", "reports.note_delete"}
+    ]
+    assert [
+        (e["context"]["expected_revision"], e["context"]["result_revision"])
+        for e in journal
+    ] == [(0, 1), (1, 2), (2, 3)]
     current = (await rows(database, workout))[0]
     for key in ("started_at", "ended_at", "pending_count", "status"):
         assert current[key] == original[key]
@@ -509,6 +518,12 @@ async def test_migration_t_to_r_preserves_facts_and_repeated_upgrade(database):
     await c.send("После обновления")
     await c.click("Сохранить комментарий")
     await upgrade(database)
+    async with database.begin() as conn:
+        await conn.run_sync(
+            lambda sync: command.downgrade(alembic_config(sync), "0005_reports")
+        )
+    await upgrade(database)
+    await upgrade(database)
     assert (await rows(database, work_note))[0]["text"] == "После обновления"
     assert await rows(database, work_set) == before
 
@@ -619,3 +634,246 @@ async def test_history_confirmation_rejects_changed_fact_version(database):
     await c.click("Подтвердить правку")
     assert (await rows(database, work_set))[0]["actual_raw"] == "15"
     assert any(e["reason"] == "validation" for e in await rows(database, event))
+
+
+@pytest.mark.parametrize("kind", ["note", "fact"])
+async def test_report_input_preserves_unknown_slash_text(database, kind):
+    c = DeliveryClient(database)
+    await c.build((("10",),))
+    await c.launch()
+    if kind == "note":
+        await c.click("Комментарий к тренировке")
+    else:
+        await c.press(1, "→ 1.")
+        await c.send("/result")
+        await c.click("1. A")
+        await c.click("Исправить №1")
+    value = "/слева дискомфорт"
+    await c.send(value)
+    assert value in await text(c)
+    await c.click("Сохранить комментарий" if kind == "note" else "Подтвердить правку")
+    saved = (await rows(database, work_note if kind == "note" else work_set))[0]
+    assert saved["text" if kind == "note" else "actual_raw"] == value
+    journal = [
+        e
+        for e in await rows(database, event)
+        if e["reason"] == "reports." + kind + "_input"
+    ]
+    assert journal[-1]["type"] == "reports.input"
+
+
+async def test_exercise_statistics_keep_slot_and_set_order_after_corrections(database):
+    c = DeliveryClient(database)
+    await c.build((("11", "22", "33"),))
+    await c.click("Добавить упражнение")
+    await c.click("Выбрать из моих упражнений")
+    await c.click("№1. A")
+    await c.click("Своё значение")
+    await c.send("55")
+    await c.click("Сохранить")
+    await c.launch()
+    for number in range(1, 4):
+        await c.press(1, f"→ {number}.")
+    await c.press(2, "→ 1.")
+    for position, replacement in (("1. A", "44"), ("2. A", "66")):
+        await c.send("/result")
+        await c.click(position)
+        await c.click("Исправить №1")
+        await c.send(replacement)
+        await c.click("Подтвердить правку")
+    await c.send("Моя статистика")
+    await c.click("По упражнениям")
+    await c.click("A")
+    assert "44 / 22 / 33 / 66" in await text(c)
+
+
+async def test_historical_edit_refreshes_repeated_active_cards_and_keeps_live_keys(
+    database,
+):
+    c = DeliveryClient(database)
+    await c.build((("11",),))
+    await c.click("Добавить упражнение")
+    await c.click("Выбрать из моих упражнений")
+    await c.click("№1. A")
+    await c.click("Своё значение")
+    await c.send("22")
+    await c.click("Сохранить")
+    await c.launch()
+    await c.press(1, "→ 1.")
+    await c.press(2, "→ 1.")
+    await previous_run(c)
+    keys = [await c.position_button(i, "→ 1.") for i in (1, 2)]
+    active = next(w for w in await rows(database, workout) if w["status"] == "active")
+    active_slots = [
+        s for s in await rows(database, work_slot) if s["workout_id"] == active["id"]
+    ]
+    for position in (1, 2):
+        await c.send("/result")
+        await c.click(f"{position}. A")
+        await c.click("Исправить №1")
+        if position == 1:
+            await c.send("23")
+            await c.click("Подтвердить правку")
+            for i in (1, 2):
+                assert "Позиция 1. A: 23" in (await c.position(i))[0].text
+            await c.click("Исправить №1")
+        await c.click("Пометить пропущенным")
+        await c.click("Да, пометить пропущенным")
+    for i in (1, 2):
+        assert "В прошлый раз" not in (await c.position(i))[0].text
+        assert await c.position_button(i, "→ 1.") == keys[i - 1]
+    assert [
+        s for s in await rows(database, work_slot) if s["workout_id"] == active["id"]
+    ] == active_slots
+    current = next(w for w in await rows(database, workout) if w["id"] == active["id"])
+    assert current["pending_count"] == active["pending_count"] == 2
+    assert current["event_seq"] == active["event_seq"]
+    await c.update(c.callback(*keys[0]))
+    assert (
+        next(w for w in await rows(database, workout) if w["id"] == active["id"])[
+            "pending_count"
+        ]
+        == 1
+    )
+    assert await c.position_button(2, "→ 1.") == keys[1]
+
+
+async def test_historical_skip_refreshes_active_card_to_earlier_source(database):
+    c = DeliveryClient(database)
+    await c.build((("11",),))
+    await c.launch()
+    await c.press(1, "→ 1.")
+    await previous_run(c)
+    await actual(c, 1, "22")
+    await previous_run(c)
+    assert "Позиция 1. A: 22" in (await c.position(1))[0].text
+    await c.send("/result")
+    await c.click("1. A")
+    await c.click("Исправить №1")
+    await c.click("Пометить пропущенным")
+    await c.click("Да, пометить пропущенным")
+    assert "Позиция 1. A: 11" in (await c.position(1))[0].text
+    await c.press(1, "Весь результат")
+    assert "Позиция 1. A: 11" in await text(c)
+
+
+async def test_fitting_description_line_kept_whole_in_report(database):
+    from gymbot.telegram.text_pages import units
+
+    c = DeliveryClient(database)
+    await c.new_program("План")
+    line = ("а" + "\u0301" * 7) * 470
+    assert units(line) == 3760
+    await c.new_exercise("A", line)
+    await c.click("15")
+    await c.click("Сохранить")
+    await c.launch()
+    await c.press(1, "→ 1.")
+    await c.send("/result")
+    content = []
+    for _ in range(10):
+        message, _ = await c.current()
+        assert units(message.text) <= 4096
+        content.append(message.text)
+        if not any(
+            b["text"] == "Далее"
+            for row in message.keyboard["inline_keyboard"]
+            for b in row
+        ):
+            break
+        await c.click("Далее")
+    assert any(line in page for page in content)
+
+
+async def test_history_cursor_stays_stable_when_new_workout_appears(database):
+    from uuid import uuid4
+
+    from gymbot.storage.schema import action_key
+
+    c = DeliveryClient(database)
+    await c.build((("10",),))
+    await c.launch()
+    await c.press(1, "→ 1.")
+    for _ in range(10):
+        await previous_run(c)
+        await c.press(1, "→ 1.")
+    expected = {str(w["id"]) for w in await rows(database, workout)}
+    await c.send("История тренировок")
+
+    async def visible_ids():
+        message, _ = await c.current()
+        keys = {k["token"]: k for k in await rows(database, action_key)}
+        targets = [
+            keys[b["callback_data"]]["payload"].get("target", {})
+            for row in message.keyboard["inline_keyboard"]
+            for b in row
+            if b.get("callback_data") in keys
+        ]
+        return [
+            s["workout_id"]
+            for s in targets
+            if s.get("view") == "reports" and s.get("step") == "detail"
+        ]
+
+    first_page = await visible_ids()
+    assert len(first_page) == 8
+    # Независимый импорт нового закрытого снимка между двумя запросами страниц.
+    old = max(await rows(database, workout), key=lambda w: w["started_at"])
+    new_id = uuid4()
+    async with database.begin() as conn:
+        start = c.clock.now() + timedelta(hours=1)
+        await conn.execute(
+            workout.insert().values(
+                **dict(
+                    old,
+                    id=new_id,
+                    started_at=start,
+                    ended_at=start + timedelta(minutes=1),
+                )
+            )
+        )
+    await c.click("→")
+    second_page = await visible_ids()
+    assert not set(first_page) & set(second_page)
+    assert set(first_page + second_page) == expected
+    await c.click("←")
+    assert await visible_ids() == first_page
+    await c.send("История тренировок")
+    assert (await visible_ids())[0] == str(new_id)
+    async with database.connect() as conn:
+        indexes = (
+            (
+                await conn.execute(
+                    sa.text(
+                        "SELECT indexname FROM pg_indexes "
+                        "WHERE schemaname=current_schema()"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert (
+        "work_slot_exercise_workout" in indexes and "workout_program_history" in indexes
+    )
+
+
+async def test_active_history_refresh_keeps_card_page_and_page_key(database):
+    c = DeliveryClient(database)
+    await c.build((tuple(str(n) for n in range(11, 21)),))
+    await c.launch()
+    for number in range(1, 11):
+        await c.press(1, f"→ {number}.")
+    await previous_run(c)
+    await c.press(1, "→")
+    before = await c.position_button(1, "←")
+    assert "9. 19" in (await c.position(1))[0].text
+    await c.send("/result")
+    await c.click("1. A")
+    await c.click("Исправить №1")
+    await c.send("23")
+    await c.click("Подтвердить правку")
+    assert "9. 19" in (await c.position(1))[0].text
+    assert await c.position_button(1, "←") == before
+    await c.update(c.callback(*before))
+    assert "→ 1. 11" in (await c.position(1))[0].text

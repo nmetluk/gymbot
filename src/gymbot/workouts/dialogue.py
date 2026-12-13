@@ -416,7 +416,7 @@ class WorkoutDialogue:
         return await WorkoutViews(self.repo, self.state).render()
 
     async def prepared(self):
-        panels = []
+        panels = list(self.repo.report_panels)
         if not self.repo.dirty:
             return panels
         work_id = await self.repo.c.scalar(

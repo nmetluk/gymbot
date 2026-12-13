@@ -38,6 +38,7 @@ class Workouts:
         self.changed = None
         self.timer_events = []
         self.report_diagnostics = {}
+        self.report_panels = []
         self.recomputed_records = None
 
     async def one(self, statement):
