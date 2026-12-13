@@ -73,7 +73,7 @@ async def render(self, state):
             lines.append(label)
             rows.append([button])
         rows += navigation
-        if not state.get("copy_slot"):
+        if not state.get("copy_slot") and not state.get("train_picker"):
             rows.append(
                 [
                     prompt(

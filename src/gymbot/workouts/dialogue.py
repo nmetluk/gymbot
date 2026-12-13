@@ -144,7 +144,10 @@ class WorkoutDialogue:
                 self.view("hub", workout_id=str(active["id"]))
             else:
                 plan = await self.repo.catalog.get(program, data["program_id"])
+                program_card = self.state
                 self.view("mode", program_id=str(plan["id"]), version=plan["version"])
+                if program_card.get("back", {}).get("train_picker"):
+                    self.state["back"] = program_card
             return "workout.mode"
         if operation == "repeat":
             last = await self.repo.get(data["workout_id"])

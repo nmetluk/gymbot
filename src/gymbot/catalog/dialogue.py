@@ -158,7 +158,11 @@ class Catalogue:
             self.state = dict(data.get("target", data))
         elif action == "train":
             plans, _, _ = await self.repo.listing(program, page=0)
-            self.state = {"view": "programs"} if plans else {"view": "empty"}
+            self.state = (
+                {"view": "programs", "train_picker": True}
+                if plans
+                else {"view": "empty"}
+            )
             return "catalog.open" if plans else "empty_plan"
         elif action == "start_program":
             await self.repo.get(program, data["program_id"])
