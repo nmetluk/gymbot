@@ -50,6 +50,20 @@ def nav(label, state):
     return Button(label, "navigate", {"target": state, "_navigation": semantic})
 
 
+def home_link():
+    return Button(
+        "На главную", "navigate", {"target": {"view": "main"}, "_navigation": "home"}
+    )
+
+
+def is_home_link(button):
+    return (
+        button.action == "navigate"
+        and button.payload.get("target") == {"view": "main"}
+        and button.payload.get("_navigation") == "home"
+    )
+
+
 def prompt(label, kind, back, **context):
     return nav(label, {"view": "input", "kind": kind, "back": back, **context})
 

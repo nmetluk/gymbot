@@ -16,7 +16,7 @@ from gymbot.reports.presentation import (
 from gymbot.reports.statistics import StatisticsViews
 from gymbot.reports.ui import ScreenTools, action, link, state
 from gymbot.storage.schema import workout
-from gymbot.telegram.catalog_ui import Button, Screen, nav
+from gymbot.telegram.catalog_ui import Button, Screen, home_link, nav
 from gymbot.workouts.repository import uid
 
 
@@ -27,7 +27,7 @@ class ReportViews(ScreenTools):
     async def render(self):
         s, repo = self.state, self.repo
         step = s["step"]
-        main = nav("Главное меню", {"view": "main"})
+        main = home_link()
         if step == "history":
             entries, has_more = await repo.listing(s)
             lines = ["История тренировок — " + repo.owner["zone"]]

@@ -27,6 +27,7 @@ SCREENS = frozenset(
 NAVIGATION = frozenset(
     {
         "open",
+        "home",
         "back",
         "page",
         "text_page",
@@ -77,6 +78,8 @@ def navigation_context(source, target, action, payload, reason):
         semantic = "input"
     else:
         semantic = "action"
+    if semantic == "home" and target.get("view", "main") != "main":
+        semantic = "open"  # Прежняя клавиша сущности с совпавшей подписью.
     return {
         "from_screen": screen(source),
         "to_screen": screen(target),

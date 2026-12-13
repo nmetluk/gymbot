@@ -4,7 +4,7 @@ import sqlalchemy as sa
 
 from gymbot.catalog.repository import CatalogError
 from gymbot.storage.schema import exercise, program, work_set, work_slot
-from gymbot.telegram.catalog_ui import Button, Screen, nav
+from gymbot.telegram.catalog_ui import Button, Screen, home_link, nav
 from gymbot.telegram.text_pages import pages
 from gymbot.workouts import transfer
 
@@ -126,7 +126,7 @@ class WorkoutViews:
                         button("Оставить как есть", "leave", **context),
                         button("Обновить программу", "transfer", **context),
                     ],
-                    [nav("Главное меню", {"view": "main"})],
+                    [home_link()],
                 ],
             )
         if step == "hub":
@@ -143,7 +143,7 @@ class WorkoutViews:
                     rows.append([button("←", "text_page", **context, page=page - 1)])
                 if page + 1 < len(content):
                     rows.append([button("→", "text_page", **context, page=page + 1)])
-                rows.append([nav("Главное меню", {"view": "main"})])
+                rows.append([home_link()])
                 return Screen(content[page], rows)
             total = await self.repo.c.scalar(
                 sa.select(sa.func.count())
@@ -209,7 +209,7 @@ class WorkoutViews:
                 [button("Остановить таймер", "stop_timer", **context)],
                 [button("+ Упражнение", "extra_exercise", **context)],
                 [button("Прервать", "interrupt_prompt", **context)],
-                [nav("Главное меню", {"view": "main"})],
+                [home_link()],
             ]
             return Screen(
                 f"{work['program_name']} — {MODES[work['mode']]}\n"

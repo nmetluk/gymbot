@@ -10,7 +10,7 @@ from gymbot.clock import SystemClock
 from gymbot.domain import Field, validate_field
 from gymbot.reports.dialogue import Reports
 from gymbot.storage.schema import account, exercise, plan_slot, program
-from gymbot.telegram.catalog_ui import Button, Views
+from gymbot.telegram.catalog_ui import Button, Views, home_link, is_home_link
 from gymbot.telegram.commands import KNOWN_COMMANDS
 from gymbot.workouts.dialogue import WorkoutDialogue
 
@@ -66,6 +66,13 @@ class Catalogue:
                     )
                 ]
             )
+        if self.state.get("view", "main") != "main":
+            for row in screen.rows:
+                for button in row:
+                    if button.text == "На главную" and not is_home_link(button):
+                        button.text = "Открыть: На главную"
+            if not any(is_home_link(b) for row in screen.rows for b in row):
+                screen.rows.append([home_link()])
         return screen
 
     def finalize(self, screen):
