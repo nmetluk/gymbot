@@ -188,7 +188,8 @@ async def test_no_external_timer_attempt_before_expiry_can_be_delivered(database
 
 
 @pytest.mark.asyncio
-async def test_last_guard_check_uses_fresh_lease_clock(database, monkeypatch):
+@pytest.mark.parametrize("delay", ["during_guard", "before_guard"])
+async def test_last_guard_check_uses_fresh_lease_clock(database, monkeypatch, delay):
     await seed(database)
     clock, tx = Clock(), MemoryTransport()
     worker = Worker(database, BOT, tx, clock)
@@ -196,14 +197,25 @@ async def test_last_guard_check_uses_fresh_lease_clock(database, monkeypatch):
     real = AsyncConnection.scalar
 
     async def hold(c, statement, *args, **kwargs):
-        if "poll_cursor.delivery_epoch" in str(statement) and any(
-            f.function == "_deliver" for f in inspect.stack()
+        if (
+            delay == "during_guard"
+            and "poll_cursor.delivery_epoch" in str(statement)
+            and any(f.function == "_deliver" for f in inspect.stack())
         ):
             entered.set()
             await go.wait()
         return await real(c, statement, *args, **kwargs)
 
     monkeypatch.setattr(AsyncConnection, "scalar", hold)
+    if delay == "before_guard":
+        real_deliver = worker._deliver
+
+        async def hold_delivery(job):
+            entered.set()
+            await go.wait()
+            return await real_deliver(job)
+
+        monkeypatch.setattr(worker, "_deliver", hold_delivery)
     task = asyncio.create_task(worker.run_once())
     try:
         await asyncio.wait_for(entered.wait(), 3)

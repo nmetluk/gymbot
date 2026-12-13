@@ -618,13 +618,14 @@ class Worker:
             await self._defer(c, job, now, now, "untransmitted_lease_expired")
 
     async def _deliver(self, job):
-        if not self.lifecycle.send_owned or not await self.lifecycle.active(
-            job=job, now=self.clock.now()
-        ):
+        if not self.lifecycle.send_owned:
             return False
+        active = await self.lifecycle.active(job=job, now=self.clock.now())
         # Нет SQL-await между этой свежей проверкой и входом в transport.
         if job["lease_until"] <= self.clock.now():
             await complete(self._release_untransmitted(job))
+            return False
+        if not active:
             return False
         started = perf_counter()
         emit(Code.DELIVERY, Outcome.OK, phase="attempt")
