@@ -166,7 +166,7 @@ async def test_acceptance_01_04_buttons_save_restart(database):
     await client.restart()
     await client.send("/start")
     await client.click("Мои программы")
-    await client.click("№1.")
+    await client.click("Первая программа · 1 упр.")
     await client.click("1. Отжимания")
     message, identifier = await client.current()
     assert "1. 15\n2. 15\n3. 12\n4. 10\n5. 5" in message.text
@@ -341,7 +341,7 @@ async def test_acceptance_02_same_names_and_independent_positions(database):
     await client.send("/start")
     await client.click("Мои программы")
     message, _ = await client.current()
-    assert "№1. Утро" in message.text and "№2. Утро" in message.text
+    assert message.text.splitlines().count("Утро · 2 упр.") == 2
 
 
 async def test_acceptance_06_all_editor_operations_and_cancel(database):
@@ -394,7 +394,7 @@ async def test_acceptance_24_program_slot_and_separate_exercise_copies(database)
     assert len({row["id"] for row in await rows(database, plan_set)}) == 2
     await client.click("1. Жим")
     await client.click("Копировать в программу")
-    await client.click("№2.")
+    await client.click("Б · 1 упр.")
     assert len(await rows(database, plan_slot)) == 3
     await client.click("2. Жим")
     await client.click("Название")
@@ -457,7 +457,7 @@ async def test_common_edit_archive_order_rest_settings_and_confirmed_delete(data
     await client.click("Вернуть из архива")
     await client.send("/start")
     await client.click("Мои программы")
-    await client.click("№1.")
+    await client.click("План · 2 упр.")
     await client.click("1. Новое Б")
     await client.click("Удалить позицию")
     await client.click("Нет, назад")
@@ -479,9 +479,9 @@ async def test_paged_search_large_numeric_query_and_return_page(database):
     await client.send("/start")
     await client.click("Мои программы")
     message, _ = await client.current()
-    assert "№8." in message.text and "№9." not in message.text
+    assert "План 7 · 0 упр." in message.text and "План 8 · 0 упр." not in message.text
     await client.click("→")
-    await client.click("№9.")
+    await client.click("План 8 · 0 упр.")
     await client.click("Назад")
     assert "Страница 2" in (await client.current())[0].text
     await client.click("Поиск")
@@ -489,10 +489,10 @@ async def test_paged_search_large_numeric_query_and_return_page(database):
     assert "Найдено: 0" in (await client.current())[0].text
     await client.click("Поиск")
     await client.send("0009")
-    assert "№9." in (await client.current())[0].text
+    assert "План 8 · 0 упр." in (await client.current())[0].text
     await client.click("Поиск")
     await client.send("План 0")
-    assert "№1. План 0" in (await client.current())[0].text
+    assert "План 0 · 0 упр." in (await client.current())[0].text
 
 
 async def test_stale_saved_version_and_keys_remain_bounded(database):
@@ -765,7 +765,7 @@ async def test_real_aiogram_http_catalog_path(database):
         await client.restart()
         await client.send("/start")
         await client.click("Мои программы")
-        await client.click("№1.")
+        await client.click("Первая программа · 1 упр.")
         await client.click("1. Отжимания")
         assert "1. 15\n2. 15\n3. 12\n4. 10\n5. 5" in (await client.current())[0].text
         assert methods.count("sendMessage") == 1
@@ -904,7 +904,7 @@ async def test_audit_p3_program_copy_preserves_filtered_second_page(database):
     await client.click("Поиск")
     await client.send("Утро")
     await client.click("→")
-    await client.click("№10.")
+    await client.click("Утро 8 · 0 упр.")
     await client.click("Копировать программу")
     await client.send("Копия")
     await client.click("Назад")

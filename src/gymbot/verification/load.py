@@ -319,16 +319,16 @@ async def run(engine, mode, users=100, sets=60, seconds=600):
             tasks = [asyncio.create_task(sending(w)) for w in workers]
             tasks.append(asyncio.create_task(receiving()))
             # Подготовка данных не входит в замер. Сам запуск — штатными входами.
+            positions = min(2, sets)
             for text, label in (
                 ("/train", None),
-                (None, "№1. Нагрузка"),
+                (None, f"Нагрузка · {positions} упр."),
                 (None, "🏋️ Начать тренировку"),
                 (None, "🔀 Все сразу"),
             ):
                 for i in range(users):
                     enqueue(10001 + i, text, label)
                 await settled()
-            positions = min(2, sets)
             # Все занятия и обе независимые карточки доставлены до начала окна.
             async with engine.connect() as c:
                 active = await c.scalar(
