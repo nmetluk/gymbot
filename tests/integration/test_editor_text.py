@@ -110,7 +110,7 @@ async def test_full_mixed_sequence_invalid_duplicate_save_restart(
     await c.restart()
     await c.send("/start")
     await c.click("Мои программы")
-    await c.click("№1.")
+    await c.click("Синтетическая программа · 1 упр.")
     await c.click("1. Планка")
     saved = sorted(await rows(c.engine, plan_set), key=lambda s: s["position"])
     assert [s["raw"] for s in saved] == expected

@@ -465,10 +465,10 @@ async def test_100_programs_50_cards_25_sets_progress_and_first_card_live(databa
     await bulk_catalog(c)
     for _ in range(12):
         await c.click("→")
-    assert "№100." in (await c.current())[0].text
+    assert "План 100 · 0 упр." in (await c.current())[0].text
     await c.click("Поиск")
     await c.send("1")
-    await c.click("№1.")
+    await c.click("План 001 · 50 упр.")
     for _ in range(6):
         await c.click("→")
     assert "50. Упражнение 50" in (await c.current())[0].text
@@ -523,7 +523,7 @@ async def test_429_pause_then_interrupt_cancels_unsent_tail(database):
 
     c = DeliveryClient(database)
     await bulk_catalog(c, plans=1, slots=12, sets=2)
-    await c.click("№1.")
+    await c.click("План 001 · 12 упр.")
     await c.click("Начать тренировку")
     c.autoflush = False
     await c.click("Все сразу")

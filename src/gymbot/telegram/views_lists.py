@@ -19,9 +19,12 @@ async def render(self, state):
         lines = [f"{title}. Найдено: {total}. Страница {state['page'] + 1}"]
         rows = []
         for entry in page:
-            label = f"№{entry['number']}. {entry['name']}"
+            label = (
+                f"{entry['name']} · {entry['slot_count']} упр."
+                if table is program
+                else f"№{entry['number']}. {entry['name']}"
+            )
             if table is program:
-                label += f" · {entry['slot_count']} упр."
                 target = {
                     "view": "program",
                     "id": str(entry["id"]),

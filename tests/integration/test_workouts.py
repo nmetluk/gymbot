@@ -993,7 +993,7 @@ async def test_transfer_exclusion_preserves_open_draft_and_its_editor(database):
     await c.launch()
     await c.send("/start")
     await c.click("Мои программы")
-    await c.click("№1.")
+    await c.click("Круговая · 2 упр.")
     await c.click("1. A")
     await c.click("Редактировать подходы")
     await c.click("12")
@@ -1091,7 +1091,7 @@ async def test_free_text_captions_in_catalogue_and_workout_input(
         await c.click("Мои программы")
         await c.send(caption)
         assert (await rows(database, dialog))[0]["state"]["query"] == caption
-        await c.click("№2." if active else "№1.")
+        await c.click(f"{caption} · 1 упр.")
     if not active:
         await c.launch()
     await c.press(1, "Другой результат")
