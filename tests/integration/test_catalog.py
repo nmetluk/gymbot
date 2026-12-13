@@ -448,12 +448,12 @@ async def test_common_edit_archive_order_rest_settings_and_confirmed_delete(data
     assert owner["zone"] == "Europe/Moscow" and owner["rest_seconds"] == 60
     await client.send("/start")
     await client.click("Мои упражнения")
-    await client.click("№2.")
+    await client.click("Новое Б")
     await client.click("В архив")
     await client.click("Назад")
     assert "Новое Б" not in (await client.current())[0].text
     await client.click("Архив")
-    await client.click("№2.")
+    await client.click("Новое Б")
     await client.click("Вернуть из архива")
     await client.send("/start")
     await client.click("Мои программы")
@@ -559,7 +559,7 @@ async def test_select_shared_exercise_rename_program_and_move_by_number(database
     await client.new_program("Б")
     await client.click("Добавить упражнение")
     await client.click("Выбрать из моих упражнений")
-    await client.click("№1.")
+    await client.click("Общее")
     await client.add_save(("12",))
     assert len(await rows(database, exercise)) == 1
     assert len({row["exercise_id"] for row in await rows(database, plan_slot)}) == 1
