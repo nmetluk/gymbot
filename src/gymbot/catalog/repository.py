@@ -62,7 +62,9 @@ class Repository:
         await self.connection.execute(table.insert().values(**values))
         return await self.get(table, values["id"])
 
-    async def listing(self, table, query="", include_archived=False, page=None):
+    async def listing(
+        self, table, query="", include_archived=False, page=None, *, exact=False
+    ):
         condition = [table.c.owner_id == self.owner_id]
         if table is program:
             condition.append(~table.c.deleted)
@@ -70,7 +72,13 @@ class Repository:
             condition.append(
                 table.c.archived if include_archived else ~table.c.archived
             )
-        if query:
+        if exact:
+            # Встроенная Unicode-локаль PostgreSQL 17 одинакова на всех ОС.
+            condition.append(
+                sa.func.lower(table.c.name.collate("pg_c_utf8"))
+                == sa.func.lower(sa.literal(query).collate("pg_c_utf8"))
+            )
+        elif query:
             canonical = query.lstrip("0") or "0"
             numeric = (
                 query.isascii()

@@ -89,7 +89,7 @@ async def render(self, state):
         return Screen("\n".join(lines), rows)
     if view == "add":
         return Screen(
-            "Добавить упражнение",
+            "Добавить упражнение. Введите название или выберите действие ниже.",
             [
                 [
                     prompt(

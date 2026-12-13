@@ -56,7 +56,11 @@ class Editor:
 
     async def pending(self):
         draft = await self.active()
-        if draft and not await self.changed(draft):
+        if (
+            draft
+            and not draft["return_state"].get("pending_preview")
+            and not await self.changed(draft)
+        ):
             await self.cancel(draft["id"])
             return None
         return draft
@@ -145,12 +149,26 @@ class Editor:
         return await self.get(identifier)
 
     async def remember_selection(self, identifier, selection):
+        await self.store_pending(identifier, "pending_add", selection)
+
+    async def remember_preview(self, identifier, values):
+        if values is not None:
+            values = [validate_field(Field.SET, value) for value in values]
+        await self.store_pending(identifier, "pending_preview", values)
+
+    async def store_pending(self, identifier, key, selection):
         draft = await self.get(identifier)
         stored = dict(draft["return_state"])
+        if "view" in stored and "back_state" not in stored:
+            stored = {"back_state": stored}
+        if key == "pending_preview" and selection is not None and stored.get(key):
+            raise CatalogError(
+                "Сначала добавьте предварительный список или откажитесь от него."
+            )
         if selection is None:
-            stored.pop("pending_add", None)
+            stored.pop(key, None)
         else:
-            stored["pending_add"] = selection
+            stored[key] = selection
         await self.connection.execute(
             draft_session.update()
             .where(draft_session.c.id == draft["id"])
@@ -222,6 +240,10 @@ class Editor:
         draft = await self.get(identifier)
         plan = await self.repo.get(program, draft["program_id"])
         entry = await self.repo.get(exercise, draft["exercise_id"])
+        if draft["return_state"].get("pending_preview"):
+            raise CatalogError(
+                "Сначала добавьте предварительный список или откажитесь от него."
+            )
         if not draft["items"]:
             raise CatalogError("Добавьте хотя бы один подход перед сохранением.")
         if not await self.changed(draft):

@@ -5,6 +5,7 @@ from gymbot.telegram.catalog_ui import (
     Button,
     Screen,
     format_exercise_heading,
+    list_button,
     nav,
     number_page,
     prompt,
@@ -35,6 +36,7 @@ async def render(self, state):
             ]
         else:
             rows.append([Button("Повторить", "repeat", disabled=True)])
+        pending = draft["return_state"].get("pending_preview")
         rows += [
             [
                 prompt(
@@ -43,12 +45,7 @@ async def render(self, state):
                     dict(state),
                     editor_id=str(draft["id"]),
                 ),
-                prompt(
-                    "Вставить список",
-                    "set_list",
-                    dict(state),
-                    editor_id=str(draft["id"]),
-                ),
+                list_button(draft, dict(state)),
             ],
             [
                 prompt(
@@ -59,7 +56,7 @@ async def render(self, state):
                 )
             ],
         ]
-        if values and await self.editor.changed(draft):
+        if values and not pending and await self.editor.changed(draft):
             rows.append([Button("Сохранить", "save", {"editor_id": str(draft["id"])})])
         rows += [
             [
@@ -80,6 +77,8 @@ async def render(self, state):
             f"Добавлено {len(values)} подходов. "
             "Выберите значение для следующего или отправьте один подход текстом.\n"
         )
+        if pending:
+            text += f"Есть предварительный список ({len(pending)}).\n"
         text += "\n".join(f"{number}. {item['raw']}" for number, item in page)
         return Screen(text, rows, draft)
     if view in ("editor_busy", "editor_conflict"):
@@ -101,7 +100,13 @@ async def render(self, state):
             lines = ["Сначала завершите открытый черновик.", target]
             cancel_context["after_cancel"] = state["back"]
             if selection := state.get("pending_add"):
-                selected = await self.exercise_heading(None, selection)
+                if "create_name" in selection:
+                    target_plan = await self.repo.get(program, selection["program_id"])
+                    selected = format_exercise_heading(
+                        target_plan, {"name": selection["create_name"]}, None
+                    )
+                else:
+                    selected = await self.exercise_heading(None, selection)
                 lines.extend(["Затем откроется набор подходов:", selected])
         else:
             lines = ["Сравните изменения перед подтверждением.", target]
@@ -182,18 +187,25 @@ async def render(self, state):
         )
     if view == "preview":
         draft = await self.editor.get(state["editor_id"])
-        page, navigation = number_page(list(enumerate(state["values"], 1)), state)
-        text = (
-            f"Предварительный список: {len(state['values'])} подходов.\n"
-            + "\n".join(f"{n}. {value}" for n, value in page)
+        values = draft["return_state"].get("pending_preview") or state.get("values", [])
+        page, navigation = number_page(list(enumerate(values, 1)), state)
+        text = f"Предварительный список: {len(values)} подходов.\n" + "\n".join(
+            f"{n}. {value}" for n, value in page
         )
         return Screen(
             text,
             [
                 [
                     Button(
-                        f"Добавить {len(state['values'])}",
+                        f"Добавить {len(values)}",
                         "append_preview",
+                        {"editor_id": state["editor_id"]},
+                    )
+                ],
+                [
+                    Button(
+                        "Отказаться от списка",
+                        "discard_preview",
                         {"editor_id": state["editor_id"]},
                     )
                 ],

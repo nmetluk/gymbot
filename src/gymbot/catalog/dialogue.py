@@ -91,6 +91,15 @@ class Catalogue:
 
     async def execute(self, action=None, payload=None, text=None):
         data = payload or {}
+        if self.state.get("view") == "preview" and self.state.get("values"):
+            # В 0.7.14 открытый предпросмотр хранился только в dialog.
+            draft = await self.editor.active()
+            if draft and str(draft["id"]) == self.state.get("editor_id"):
+                if not draft["return_state"].get("pending_preview"):
+                    await self.editor.remember_preview(
+                        draft["id"], self.state["values"]
+                    )
+            self.state.pop("values")
         if not (action == "navigate" and data.get("_navigation") == "text_page"):
             self.state = clear_notices(self.state)
             data = clear_notices(data)
@@ -126,7 +135,10 @@ class Catalogue:
                 return "catalog.open"
             elif menu == "Начать тренировку":
                 action = "train"
+            elif self.state.get("view") == "add":
+                return await self.add_by_name(text)
             elif self.state.get("view") in ("programs", "exercises"):
+                self.state.pop("exact", None)
                 self.state.update(query=text.strip(), page=0)
                 return "catalog.search"
             else:
@@ -151,29 +163,7 @@ class Catalogue:
             await self.repo.get(program, data["program_id"])
             self.state = {"view": "unavailable"}
         elif action == "open_editor":
-            try:
-                draft = await self.editor.open(
-                    data["program_id"],
-                    data["exercise_id"],
-                    data["return_state"],
-                    data.get("slot_id"),
-                )
-            except EditorConflict as error:
-                if (
-                    error.view != "editor_busy"
-                    or data.get("slot_id")
-                    or not data["return_state"].get("choose_program")
-                ):
-                    raise
-                await self.editor.remember_selection(error.editor_id, data)
-                self.state = {
-                    "view": "editor_busy",
-                    "editor_id": error.editor_id,
-                    "back": data["return_state"],
-                    "pending_add": data,
-                }
-            else:
-                self.state = {"view": "editor", "id": str(draft["id"])}
+            await self.open_editor(data)
         elif action in (
             "add",
             "repeat",
@@ -184,6 +174,7 @@ class Catalogue:
             "set_copy",
             "set_delete",
             "append_preview",
+            "discard_preview",
         ):
             draft = await self.editor.get(data["editor_id"])
             if action == "add":
@@ -210,9 +201,23 @@ class Catalogue:
                     draft["id"], action.removeprefix("set_"), data["number"]
                 )
             else:
-                if self.state.get("view") != "preview":
+                if self.state.get("view") != "preview" or self.state.get(
+                    "editor_id"
+                ) != str(draft["id"]):
                     raise CatalogError("Откройте предварительный список заново.")
-                await self.editor.append(draft["id"], self.state["values"])
+                values = draft["return_state"].get("pending_preview")
+                if not values:
+                    raise CatalogError("Предварительный список уже закрыт.")
+                if action == "append_preview":
+                    await self.editor.append(draft["id"], values)
+                await self.editor.remember_preview(draft["id"], None)
+                if action == "discard_preview" and draft["return_state"].get(
+                    "pending_add"
+                ):
+                    if not await self.editor.changed(draft):
+                        await self.editor.cancel(draft["id"])
+                        await self.open_selection(draft["return_state"]["pending_add"])
+                        return "catalog.changed"
             current = await self.editor.get(draft["id"])
             self.state = {
                 "view": "editor",
@@ -266,11 +271,74 @@ class Catalogue:
             raise CatalogError("Действие недоступно. Откройте меню заново.")
         return "catalog.changed"
 
+    async def add_by_name(self, text):
+        name = validate_field(Field.EXERCISE, text)
+        program_id = self.state["program_id"]
+        entries, total, _ = await self.repo.listing(exercise, name, page=0, exact=True)
+        if total == 0:
+            self.state = {
+                "view": "input",
+                "kind": "exercise_description",
+                "name": name,
+                "choose_program": program_id,
+                "back": dict(self.state),
+            }
+        else:
+            picker = {
+                "view": "exercises",
+                "choose_program": program_id,
+                "query": name,
+                "exact": True,
+                "back": dict(self.state),
+            }
+            if total > 1:
+                self.state = picker
+            else:
+                await self.open_editor(
+                    {
+                        "program_id": program_id,
+                        "exercise_id": str(entries[0]["id"]),
+                        "return_state": picker,
+                    }
+                )
+        return "catalog.input"
+
+    async def open_editor(self, data):
+        try:
+            draft = await self.editor.open(
+                data["program_id"],
+                data["exercise_id"],
+                data["return_state"],
+                data.get("slot_id"),
+            )
+        except EditorConflict as error:
+            if (
+                error.view != "editor_busy"
+                or data.get("slot_id")
+                or not data["return_state"].get("choose_program")
+            ):
+                raise
+            await self.editor.remember_selection(error.editor_id, data)
+            self.state = {
+                "view": "editor_busy",
+                "editor_id": error.editor_id,
+                "back": data["return_state"],
+                "pending_add": data,
+            }
+        else:
+            self.state = {"view": "editor", "id": str(draft["id"])}
+
     async def open_selection(self, selection):
         if selection is None:
             return
         try:
-            entry = await self.repo.get(exercise, selection["exercise_id"])
+            await self.repo.get(program, selection["program_id"])
+            if "create_name" in selection:
+                entry = await self.repo.create(
+                    exercise, selection["create_name"], selection["description"]
+                )
+            else:
+                entry = await self.repo.get(exercise, selection["exercise_id"])
             if entry["archived"]:
                 raise CatalogError("Выбранное упражнение в архиве.")
             draft = await self.editor.open(
@@ -350,6 +418,21 @@ class Catalogue:
                 "back": state["back"],
             }
         elif kind == "exercise_description":
+            if state.get("choose_program") and (active := await self.editor.pending()):
+                selection = {
+                    "program_id": state["choose_program"],
+                    "create_name": state["name"],
+                    "description": validate_field(Field.DESCRIPTION, text),
+                    "return_state": state["back"],
+                }
+                await self.editor.remember_selection(active["id"], selection)
+                self.state = {
+                    "view": "editor_busy",
+                    "editor_id": str(active["id"]),
+                    "back": state,
+                    "pending_add": selection,
+                }
+                return "catalog.input"
             entry = await self.repo.create(exercise, state["name"], text)
             if state.get("choose_program"):
                 draft = await self.editor.open(
@@ -369,6 +452,7 @@ class Catalogue:
             self.state = state["back"]
         elif kind == "search":
             self.state = dict(state["back"], query=text.strip(), page=0)
+            self.state.pop("exact", None)
         elif kind == "zone":
             zone = text.strip()
             try:
@@ -392,9 +476,9 @@ class Catalogue:
             return await self.append_value(state["editor_id"], text, state["back"])
         elif kind == "set_list":
             values = await self.editor.preview(text)
+            await self.editor.remember_preview(state["editor_id"], values)
             self.state = {
                 "view": "preview",
-                "values": values,
                 "editor_id": state["editor_id"],
                 "back": state["back"],
             }
