@@ -1,7 +1,14 @@
 """Представления каталога: lists."""
 
 from gymbot.storage.schema import exercise, program
-from gymbot.telegram.catalog_ui import Button, Screen, nav, page_links, prompt
+from gymbot.telegram.catalog_ui import (
+    Button,
+    Screen,
+    entity_link,
+    nav,
+    page_links,
+    prompt,
+)
 
 
 async def render(self, state):
@@ -23,7 +30,7 @@ async def render(self, state):
             label = (
                 f"{entry['name']} · {entry['slot_count']} упр."
                 if table is program
-                else f"№{entry['number']}. {entry['name']}"
+                else entry["name"]
             )
             if table is program:
                 target = {
@@ -52,9 +59,10 @@ async def render(self, state):
                         "exercise_id": str(entry["id"]),
                         "return_state": dict(state),
                     },
+                    entity=True,
                 )
             else:
-                button = nav(
+                button = entity_link(
                     label,
                     {
                         "view": "exercise",

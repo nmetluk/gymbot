@@ -37,7 +37,7 @@ async def test_context_from_program_to_rest_draft_operations_and_resume(client):
     await heading(c, "Вечер", "Жим")
     await c.add_save(("10",))
     await picker(c)
-    await c.click("№1.")
+    await c.click("Жим")
     await heading(c, "Вечер", "Жим")
     assert len(await rows(c.engine, plan_slot)) == 1
     await c.add_save(("15",))
@@ -105,7 +105,7 @@ async def test_picker_remembers_selection_while_another_draft_is_resolved(
     await picker(c)
     await c.click("Поиск")
     await c.send("Жим")
-    selection = await c.button("№1.")
+    selection = await c.button("Жим")
     await c.update(c.callback(*selection))
     busy = await screen(c)
     assert "Программа: Старая" in busy.text and "Программа: Целевая" in busy.text
@@ -206,17 +206,29 @@ async def test_picker_second_page_back_and_selected_exercise_id(client):
         repo = Repository(conn, owner["id"])
         for _ in range(10):
             entry = await repo.create(exercise, "Жим")
+
+    async def click_second_match(c):
+        message, mid = await c.current()
+        keys = [
+            b["callback_data"]
+            for row in message.keyboard["inline_keyboard"]
+            for b in row
+            if b["text"] == "Жим"
+        ]
+        assert len(set(keys)) == len(keys) == 2
+        await c.update(c.callback(keys[1], mid))
+
     await picker(c)
     await c.click("Поиск")
     await c.send("Жим")
     await c.click("→")
-    await c.click("№10.")
+    await click_second_match(c)
     await heading(c, "Страницы", "Жим")
     await c.click("5")
     await c.click("Назад")
     msg = await screen(c)
-    assert "Страница 2" in msg.text and "№10." in msg.text and "№1." not in msg.text
-    await c.click("№10.")
+    assert "Страница 2" in msg.text and msg.text.splitlines()[1:] == ["Жим", "Жим"]
+    await click_second_match(c)
     await c.click("Сохранить")
     saved = (await rows(c.engine, plan_slot))[0]
     assert saved["exercise_id"] == entry["id"] and saved["position"] == 1
@@ -251,7 +263,7 @@ async def test_busy_choice_survives_home_and_can_be_withdrawn(client, exit_label
     await c.click("12")
     await c.new_program("Вторая")
     await picker(c)
-    await c.click("№1.")
+    await c.click("A")
     await c.click(exit_label)
     await c.send("/start")
     await c.click("Продолжить черновик")
@@ -271,7 +283,7 @@ async def test_disappearing_selection_preserves_previous_save(client):
     await c.click("12")
     await c.new_program("Другая")
     await picker(c)
-    await c.click("№2.")
+    await c.click("B")
     await c.click("Продолжить черновик")
     async with c.engine.begin() as conn:
         await conn.execute(
