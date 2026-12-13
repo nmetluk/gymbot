@@ -266,7 +266,10 @@ class WorkoutDialogue:
             return "workout.view"
         if work["status"] != "active":
             raise CatalogError("Тренировка уже закрыта.")
-        if operation == "interrupt_prompt":
+        if operation == "stop_timer":
+            await self.repo.stop_timer(work)
+            self.view("hub", workout_id=str(work["id"]))
+        elif operation == "interrupt_prompt":
             self.view("interrupt", workout_id=str(work["id"]))
         elif operation == "interrupt":
             await self.repo.finish(work, "interrupted")
@@ -426,7 +429,8 @@ class WorkoutDialogue:
             (
                 await self.repo.c.execute(
                     sa.select(work_card.c.slot_id).where(
-                        work_card.c.slot_id.in_(self.repo.dirty)
+                        work_card.c.slot_id.in_(self.repo.dirty),
+                        work_card.c.message_id.is_not(None),
                     )
                 )
             ).scalars()
@@ -447,6 +451,8 @@ class WorkoutDialogue:
         )
         for slot in slots:
             identifier = slot["id"]
+            if work["status"] != "active" and identifier not in shown:
+                continue
             if (
                 work["mode"] == "sequential"
                 and identifier != work["current_slot_id"]
