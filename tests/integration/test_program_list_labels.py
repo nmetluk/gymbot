@@ -27,6 +27,9 @@ async def test_literal_names_in_catalog_train_and_copy_picker(client):
         ]
     )
     await c.click(labels[0])
+    assert "1. Жим (1 подход: 10)" in (await c.current())[0].text
+    await c.send("Мои программы")
+    await c.click(labels[0])
     await c.click("1. Жим")
     await c.click("Копировать в программу")
     await c.click(labels[1])

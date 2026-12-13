@@ -173,12 +173,15 @@ class WorkoutDialogue:
                 return "workout.active"
             plan = await self.repo.catalog.get(program, data["program_id"])
             if plan["version"] != data["version"]:
+                back = self.state.get("back")
                 self.view(
                     "mode",
                     program_id=str(plan["id"]),
                     version=plan["version"],
                     changed=True,
                 )
+                if back:
+                    self.state["back"] = back
                 return "workout.plan_changed"
             work = await self.repo.start(plan["id"], data["version"], data["mode"])
             self.view("hub", workout_id=str(work["id"]))
