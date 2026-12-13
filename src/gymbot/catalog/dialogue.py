@@ -3,7 +3,7 @@
 from copy import deepcopy
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from gymbot.catalog.editor import Editor
+from gymbot.catalog.editor import Editor, EditorConflict
 from gymbot.catalog.rendering import clear_notices, finalize
 from gymbot.catalog.repository import CatalogError, Repository
 from gymbot.clock import SystemClock
@@ -24,6 +24,12 @@ class Catalogue:
         self.work = WorkoutDialogue(self, now or SystemClock().now())
         self.reports = Reports(self)
         self.erase_requested = False
+
+    @staticmethod
+    def editor_screen(state):
+        return state.get("view") == "editor" or bool(
+            state.get("editor_id") or state.get("context", {}).get("editor_id")
+        )
 
     async def check_context(self, context):
         for table, field, key in (
@@ -124,6 +130,12 @@ class Catalogue:
             self.erase_requested = True
             return "account.deleted"
         if action == "navigate":
+            if (
+                self.state.get("view") == "editor_busy"
+                and self.state.get("pending_add")
+                and data.get("_navigation") == "back"
+            ):
+                await self.editor.remember_selection(self.state["editor_id"], None)
             self.state = dict(data.get("target", data))
         elif action == "train":
             plans, _, _ = await self.repo.listing(program, page=0)
@@ -133,18 +145,35 @@ class Catalogue:
             await self.repo.get(program, data["program_id"])
             self.state = {"view": "unavailable"}
         elif action == "open_editor":
-            draft = await self.editor.open(
-                data["program_id"],
-                data["exercise_id"],
-                data["return_state"],
-                data.get("slot_id"),
-            )
-            self.state = {"view": "editor", "id": str(draft["id"])}
+            try:
+                draft = await self.editor.open(
+                    data["program_id"],
+                    data["exercise_id"],
+                    data["return_state"],
+                    data.get("slot_id"),
+                )
+            except EditorConflict as error:
+                if (
+                    error.view != "editor_busy"
+                    or data.get("slot_id")
+                    or not data["return_state"].get("choose_program")
+                ):
+                    raise
+                await self.editor.remember_selection(error.editor_id, data)
+                self.state = {
+                    "view": "editor_busy",
+                    "editor_id": error.editor_id,
+                    "back": data["return_state"],
+                    "pending_add": data,
+                }
+            else:
+                self.state = {"view": "editor", "id": str(draft["id"])}
         elif action in (
             "add",
             "repeat",
             "pop",
             "save",
+            "save_confirmed",
             "cancel_editor",
             "set_copy",
             "set_delete",
@@ -159,11 +188,16 @@ class Catalogue:
                 await self.editor.append(draft["id"], [draft["items"][-1]["raw"]])
             elif action == "pop":
                 await self.editor.operation(draft["id"], "delete", len(draft["items"]))
-            elif action == "save":
-                self.state = await self.editor.save(draft["id"])
+            elif action in ("save", "save_confirmed"):
+                self.state = await self.editor.save(
+                    draft["id"], confirmation=data.get("confirmation")
+                )
+                await self.open_selection(draft["return_state"].get("pending_add"))
                 return "editor.saved"
             elif action == "cancel_editor":
-                self.state = await self.editor.cancel(draft["id"])
+                back = await self.editor.cancel(draft["id"])
+                self.state = data.get("after_cancel", back)
+                await self.open_selection(draft["return_state"].get("pending_add"))
                 return "editor.cancelled"
             elif action in ("set_copy", "set_delete"):
                 await self.editor.operation(
@@ -225,6 +259,25 @@ class Catalogue:
         else:
             raise CatalogError("Действие недоступно. Откройте меню заново.")
         return "catalog.changed"
+
+    async def open_selection(self, selection):
+        if selection is None:
+            return
+        try:
+            entry = await self.repo.get(exercise, selection["exercise_id"])
+            if entry["archived"]:
+                raise CatalogError("Выбранное упражнение в архиве.")
+            draft = await self.editor.open(
+                selection["program_id"], entry["id"], selection["return_state"]
+            )
+        except CatalogError:
+            # Завершение прежнего черновика сохраняется и при потере цели.
+            self.state = {
+                "view": "main",
+                "_notice": "Выбранная программа или упражнение больше недоступны.",
+            }
+        else:
+            self.state = {"view": "editor", "id": str(draft["id"])}
 
     async def change_rest(self, seconds, context):
         if seconds is not None and (

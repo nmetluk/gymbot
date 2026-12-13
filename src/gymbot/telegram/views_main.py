@@ -22,7 +22,7 @@ async def render(self, state):
                 ),
             ],
         ]
-        draft = await self.editor.active()
+        draft = await self.editor.pending()
         if draft:
             rows.insert(
                 0,

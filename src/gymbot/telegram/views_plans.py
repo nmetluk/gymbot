@@ -4,6 +4,7 @@ from gymbot.storage.schema import exercise, plan_slot, program
 from gymbot.telegram.catalog_ui import (
     Button,
     Screen,
+    format_exercise_heading,
     nav,
     page_links,
     prompt,
@@ -74,8 +75,8 @@ async def render(self, state):
             ],
             [nav("Назад", state.get("back", {"view": "programs"}))],
         ]
-        draft = await self.editor.active()
-        if draft:
+        draft = await self.editor.pending()
+        if draft and draft["program_id"] == plan["id"]:
             rows.insert(
                 0,
                 [
@@ -119,7 +120,7 @@ async def render(self, state):
             slot["id"], state.get("page", 0)
         )
         navigation = page_links(state, total)
-        lines = [f"{slot['position']}. {entry['name']}"]
+        lines = [format_exercise_heading(plan, entry, slot)]
         if entry["description"]:
             lines.append(entry["description"])
         rest = "По умолчанию" if slot["rest"] is None else f"{slot['rest']} с"
@@ -146,7 +147,7 @@ async def render(self, state):
             ],
             [
                 nav(
-                    "Отдых позиции",
+                    f"Отдых упражнения №{slot['position']}",
                     {"view": "rest", "back": dict(state), **context},
                 )
             ],

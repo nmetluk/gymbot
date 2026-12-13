@@ -1,5 +1,7 @@
 """Устойчивые черновики и атомарное сохранение по версии программы."""
 
+import hashlib
+import json
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -7,6 +9,12 @@ import sqlalchemy as sa
 from gymbot.catalog.repository import CatalogError, uid
 from gymbot.domain import Field, preview_sets, validate_field
 from gymbot.storage.schema import draft_session, exercise, plan_set, plan_slot, program
+
+
+class EditorConflict(CatalogError):
+    def __init__(self, view, draft, message):
+        super().__init__(message)
+        self.view, self.editor_id = view, str(draft["id"])
 
 
 class Editor:
@@ -29,6 +37,29 @@ class Editor:
             .mappings()
             .first()
         )
+
+    async def saved_items(self, slot_id):
+        return [
+            {"id": str(row["id"]), "raw": row["raw"]}
+            for row in await self.repo.sets(slot_id)
+        ]
+
+    async def changed(self, draft):
+        baseline = draft["return_state"].get("base_items")
+        if baseline is None:
+            # Старые редакторы не содержат снимка. Ничего отличающееся
+            # от текущей позиции автоматически не отбрасываем.
+            baseline = (
+                await self.saved_items(draft["slot_id"]) if draft["slot_id"] else []
+            )
+        return draft["items"] != baseline
+
+    async def pending(self):
+        draft = await self.active()
+        if draft and not await self.changed(draft):
+            await self.cancel(draft["id"])
+            return None
+        return draft
 
     async def get(self, identifier):
         row = await self.repo.get(draft_session, identifier)
@@ -60,16 +91,28 @@ class Editor:
         return back
 
     async def open(self, program_id, exercise_id, return_state, slot_id=None):
-        active = await self.active()
+        active = await self.pending()
         if active:
             if (
                 active["program_id"] == uid(program_id)
                 and active["exercise_id"] == uid(exercise_id)
                 and active["slot_id"] == (uid(slot_id) if slot_id else None)
             ):
+                stored = dict(
+                    active["return_state"],
+                    back_state=return_state,
+                    save_state=return_state
+                    if slot_id
+                    else self.program_return(return_state, program_id),
+                )
+                await self.connection.execute(
+                    draft_session.update()
+                    .where(draft_session.c.id == active["id"])
+                    .values(return_state=stored)
+                )
                 return active
-            raise CatalogError(
-                "Уже открыт другой черновик. Завершите или отмените его перед новым."
+            raise EditorConflict(
+                "editor_busy", active, "Есть несохранённые подходы другой позиции."
             )
         plan = await self.repo.get(program, program_id)
         entry = await self.repo.get(exercise, exercise_id)
@@ -78,10 +121,7 @@ class Editor:
             slot = await self.repo.get(plan_slot, slot_id)
             if slot["program_id"] != plan["id"] or slot["exercise_id"] != entry["id"]:
                 raise CatalogError("Позиция недоступна.")
-            items = [
-                {"id": str(row["id"]), "raw": row["raw"]}
-                for row in await self.repo.sets(slot_id)
-            ]
+            items = await self.saved_items(slot_id)
         identifier = uuid4()
         await self.connection.execute(
             draft_session.insert().values(
@@ -94,6 +134,7 @@ class Editor:
                 exercise_version=entry["version"],
                 items=items,
                 return_state={
+                    "base_items": items,
                     "back_state": return_state,
                     "save_state": return_state
                     if slot_id
@@ -102,6 +143,19 @@ class Editor:
             )
         )
         return await self.get(identifier)
+
+    async def remember_selection(self, identifier, selection):
+        draft = await self.get(identifier)
+        stored = dict(draft["return_state"])
+        if selection is None:
+            stored.pop("pending_add", None)
+        else:
+            stored["pending_add"] = selection
+        await self.connection.execute(
+            draft_session.update()
+            .where(draft_session.c.id == draft["id"])
+            .values(return_state=stored)
+        )
 
     async def replace(self, identifier, items):
         await self.get(identifier)
@@ -156,21 +210,48 @@ class Editor:
         )
         return self.return_to(draft)
 
-    async def save(self, identifier):
+    @staticmethod
+    def confirmation(plan, entry, current):
+        # Кнопка подтверждает ровно показанные владельцу подходы.
+        digest = hashlib.sha256(
+            json.dumps(current, sort_keys=True).encode()
+        ).hexdigest()
+        return [plan["version"], entry["version"], digest]
+
+    async def save(self, identifier, *, confirmation=None):
         draft = await self.get(identifier)
         plan = await self.repo.get(program, draft["program_id"])
         entry = await self.repo.get(exercise, draft["exercise_id"])
-        if (
-            plan["version"] != draft["base_version"]
-            or entry["version"] != draft["exercise_version"]
-        ):
-            raise CatalogError(
-                "План изменён. Отмените этот черновик и откройте актуальную версию."
-            )
         if not draft["items"]:
             raise CatalogError("Добавьте хотя бы один подход перед сохранением.")
-        slot_id = draft["slot_id"] or uuid4()
-        if draft["slot_id"] is None:
+        if not await self.changed(draft):
+            raise CatalogError("Подходы не изменились.")
+        slot_id = draft["slot_id"]
+        current = await self.saved_items(slot_id) if slot_id else []
+        stale = plan["version"] != draft["base_version"]
+        if slot_id:
+            slot = await self.repo.get(plan_slot, slot_id)
+            if slot["exercise_id"] != entry["id"] or slot["program_id"] != plan["id"]:
+                raise EditorConflict(
+                    "editor_conflict",
+                    draft,
+                    "Позиция теперь относится к другому упражнению.",
+                )
+            baseline = draft["return_state"].get("base_items")
+            if baseline is not None:
+                stale = current != baseline
+        if confirmation is not None:
+            stale = confirmation != self.confirmation(plan, entry, current)
+        else:
+            stale = stale or entry["version"] != draft["exercise_version"]
+        if stale:
+            raise EditorConflict(
+                "editor_conflict",
+                draft,
+                "План изменён. Сверьте актуальный состав с вашими правками.",
+            )
+        if not slot_id:
+            slot_id = uuid4()
             await self.connection.execute(
                 plan_slot.insert().values(
                     id=slot_id,

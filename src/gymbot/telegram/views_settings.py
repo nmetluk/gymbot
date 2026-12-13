@@ -4,6 +4,12 @@ from gymbot.telegram.catalog_ui import Button, Screen, nav, prompt
 from gymbot.telegram.messages import EMPTY_PLAN
 
 
+async def rest_heading(views, state):
+    if state.get("slot_id"):
+        return await views.exercise_heading(state["slot_id"])
+    return "Общий отдых"
+
+
 async def render(self, state):
     view = state.get("view", "main")
     if view == "settings":
@@ -53,9 +59,9 @@ async def render(self, state):
             [prompt("Другое число секунд", "rest", state["back"], **context)],
             [nav("Назад", state["back"])],
         ]
+        heading = await rest_heading(self, state)
         return Screen(
-            "Отдых: целое число 1–3600 с, выключен или по умолчанию для позиции.",
-            rows,
+            f"{heading}\n\nВыберите длительность отдыха или выключите его.", rows
         )
     if view == "confirm":
         draft = (
@@ -123,7 +129,11 @@ async def render(self, state):
             if state.get("editor_id")
             else None
         )
-        return Screen(prompts[state["kind"]], rows, draft)
+        text = prompts[state["kind"]]
+        if state["kind"] == "rest":
+            heading = await rest_heading(self, state)
+            text = heading + "\n\n" + text
+        return Screen(text, rows, draft)
     if view == "empty":
         return Screen(
             EMPTY_PLAN,

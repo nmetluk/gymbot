@@ -163,6 +163,32 @@ class Repository:
             page,
         )
 
+    async def exercise_positions(self, exercise_id, page):
+        positions = (
+            sa.select(
+                plan_slot.c.id, plan_slot.c.position, program.c.name, program.c.number
+            )
+            .join(program, plan_slot.c.program_id == program.c.id)
+            .where(
+                plan_slot.c.owner_id == self.owner_id,
+                plan_slot.c.exercise_id == uid(exercise_id),
+                ~program.c.deleted,
+            )
+        )
+        total = await self.connection.scalar(
+            sa.select(sa.func.count()).select_from(positions.subquery())
+        )
+        page = max(0, min(page, max(0, (total - 1) // 8)))
+        return (
+            await self.all(
+                positions.order_by(program.c.number, plan_slot.c.position)
+                .offset(page * 8)
+                .limit(8)
+            ),
+            total,
+            page,
+        )
+
     async def affected_count(self, exercise_id):
         await self.get(exercise, exercise_id)
         return await self.connection.scalar(
