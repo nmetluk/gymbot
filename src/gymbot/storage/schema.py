@@ -521,7 +521,8 @@ workout.append_constraint(
 work_set.append_constraint(
     sa.CheckConstraint(
         "status = 'done' OR (actual_raw IS NULL AND reps IS NULL "
-        "AND weight IS NULL AND credited_at IS NULL AND credited_seq IS NULL)",
+        "AND weight IS NULL AND (status = 'skipped' OR "
+        "(credited_at IS NULL AND credited_seq IS NULL)))",
         name="nonfact_empty",
     )
 )
@@ -648,3 +649,23 @@ for field in ("card_id", "work_card_id", "progress_id"):
         outbox.c.status,
         postgresql_where=getattr(outbox.c, field).is_not(None),
     )
+
+# Заметка сохраняет версию даже после явного удаления текста.
+work_note = sa.Table(
+    "work_note",
+    metadata,
+    sa.Column("workout_id", UUID(as_uuid=True), primary_key=True),
+    sa.Column("scope", sa.Text, primary_key=True),
+    sa.Column("owner_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("slot_id", UUID(as_uuid=True)),
+    sa.Column("text", sa.Text),
+    sa.Column("version", sa.Integer, nullable=False, server_default="1"),
+    sa.Column("changed_at", sa.DateTime(timezone=True), nullable=False),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "workout_id"], ["workout.owner_id", "workout.id"]
+    ),
+    sa.ForeignKeyConstraint(
+        ["workout_id", "slot_id"], ["work_slot.workout_id", "work_slot.id"]
+    ),
+    sa.CheckConstraint("version > 0", name="work_note_version"),
+)

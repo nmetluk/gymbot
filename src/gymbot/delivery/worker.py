@@ -328,7 +328,7 @@ class Worker:
                         job["delivery_epoch"],
                         now,
                     )
-            if status == "sent" and job["kind"] == "timer":
+            if status == "sent" and job["kind"] in {"timer", "summary"}:
                 await c.execute(
                     notification_key.update()
                     .where(notification_key.c.outbox_id == job["id"])

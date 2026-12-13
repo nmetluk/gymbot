@@ -146,7 +146,27 @@ async def screen(repo, work, slot, page=None):
             else ("Тренировка идёт" if live else "Тренировка закрыта")
         ),
     ]
+    from gymbot.reports.presentation import previous_text
+    from gymbot.reports.repository import ReportsRepository
+
+    previous = await ReportsRepository(repo).previous(work, slot["exercise_id"])
     rows = []
+    if previous:
+        text = previous_text(previous, repo.owner["zone"])
+        preview = text[:600]
+        # Полное значение доступно по отдельному запросу, без потери строк.
+        lines.append(preview + ("…" if len(text) > len(preview) else ""))
+        rows.append(
+            [
+                Button(
+                    "Весь результат",
+                    "r_previous",
+                    dict(
+                        workout_id=str(work["id"]), exercise_id=str(slot["exercise_id"])
+                    ),
+                )
+            ]
+        )
     for item in items:
         prefix = (
             "✓ "
