@@ -17,6 +17,7 @@ from gymbot.storage.schema import (
     program_share,
 )
 from gymbot.telegram.catalog_ui import Button, Screen, nav
+from gymbot.telegram.share_link import forward_plan_button
 
 TOKEN = re.compile(r"p_[A-Za-z0-9_-]{32}\Z")
 
@@ -336,6 +337,7 @@ class Sharing:
                 text,
                 navigation
                 + [
+                    [forward_plan_button(name, row["token"])],
                     [
                         Button(
                             "Отозвать ссылку",

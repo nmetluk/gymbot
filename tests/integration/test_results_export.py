@@ -286,7 +286,9 @@ async def test_excel_cell_limit_is_explicit_and_csv_preserves_text(client):
     )
 
 
-@pytest.mark.parametrize("revision", ["0011_exercise_chart", "0012_results_export"])
+@pytest.mark.parametrize(
+    "revision", ["0011_exercise_chart", "0012_results_export", "0013_program_sharing"]
+)
 async def test_real_archives_and_restore_fence_export(client, tmp_path, revision):
     from alembic import command
 
@@ -299,11 +301,11 @@ async def test_real_archives_and_restore_fence_export(client, tmp_path, revision
 
     c = client
     await open_export(c, ("10",))
-    if revision == "0012_results_export":
+    if revision != "0011_exercise_chart":
         c.autoflush = False
         await c.click("CSV")
     await c.worker.close()
-    if revision == "0011_exercise_chart":
+    if revision != "0013_program_sharing":
         async with c.engine.begin() as conn:
             await conn.run_sync(
                 lambda sync: command.downgrade(alembic_config(sync), revision)
@@ -318,11 +320,11 @@ async def test_real_archives_and_restore_fence_export(client, tmp_path, revision
         async with target.connect() as conn:
             assert (
                 await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "0012_results_export"
+                == "0013_program_sharing"
             )
         restored = await rows(target, outbox)
         exports = [j for j in restored if j["kind"] == "export"]
-        assert len(exports) == int(revision == "0012_results_export")
+        assert len(exports) == int(revision != "0011_exercise_chart")
         assert all(
             j["status"] == "suppressed_restore" and "rows" not in j["export_payload"]
             for j in exports

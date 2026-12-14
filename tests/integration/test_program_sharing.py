@@ -174,3 +174,218 @@ async def test_batch_copy_repeated_identity_rest_and_source_changes(client):
     assert (await rows(c.engine, program_share))[0]["snapshot"]["exercises"][0][
         "description"
     ] != "Новое описание"
+
+
+async def test_queued_preview_revoked_before_delivery_is_never_sent(client):
+    c = client
+    token = await publish(c)
+    revoke = await c.button("Отозвать ссылку")
+    c.autoflush = False
+    await c.send("/start " + token, user=202)
+    await c.update(c.callback(*revoke))
+    await c.flush()
+    assert not any(m.chat_id == 202 and "Описание" in m.text for m in c.transport.sent)
+    c.autoflush = True
+    await c.send("/start " + token, user=202)
+    assert "недоступна или отозвана" in (await c.current(202))[0].text
+
+
+async def test_revoked_live_preview_and_stale_import_do_not_block_offset(client):
+    c = client
+    token = await publish(c)
+    revoke = await c.button("Отозвать ссылку")
+    await c.send("/start " + token, user=202)
+    add = await c.button("Добавить себе", 202)
+    await c.update(c.callback(*revoke))
+    await c.update(c.callback(*add, user=202))
+    assert not await rows(c.engine, program_import)
+    assert "недоступна или отозвана" in (await c.current(202))[0].text
+    await c.send("/start", user=202)
+    assert "Версия бота: 0.10.0" in (await c.current(202))[0].text
+
+
+@pytest.mark.parametrize("import_first", [False, True])
+async def test_import_and_revoke_serialize_on_publication_row(database, import_first):
+    import asyncio
+
+    from gymbot.storage.schema import program_share
+    from tests.integration.test_delivery import DeliveryClient
+
+    c = DeliveryClient(database)
+    try:
+        await publish(c, empty=True)
+        await c.send("/start", user=202)
+        owners = {a["telegram_user_id"]: a["id"] for a in await rows(database, account)}
+        share = (await rows(database, program_share))[0]
+        async with database.begin() as first:
+            repo = Repository(first, owners[202 if import_first else 101])
+            if import_first:
+                await sharing.import_plan(repo, share["id"])
+            else:
+                await sharing.revoke(repo, share["id"], c.clock.now())
+
+            async def other():
+                async with database.begin() as second:
+                    repo2 = Repository(second, owners[101 if import_first else 202])
+                    if import_first:
+                        await sharing.revoke(repo2, share["id"], c.clock.now())
+                    else:
+                        with pytest.raises(CatalogError):
+                            await sharing.import_plan(repo2, share["id"])
+
+            task = asyncio.create_task(other())
+            await asyncio.sleep(0.05)
+            assert not task.done()
+        await asyncio.wait_for(task, 5)
+        assert len(await rows(database, program_import)) == int(import_first)
+    finally:
+        await c.worker.close()
+
+
+async def test_snapshot_bounds_long_unicode_preview_and_native_url(client):
+    from urllib.parse import parse_qs, urlsplit
+
+    from gymbot.catalog.plan_snapshot import snapshot
+    from gymbot.telegram.text_pages import units
+
+    c = client
+    await publish(c)
+    share = (await rows(c.engine, program_share))[0]
+    message, _ = await c.current()
+    button = next(
+        b for row in message.keyboard["inline_keyboard"] for b in row if b.get("url")
+    )
+    url = parse_qs(urlsplit(button["url"]).query)["url"][0]
+    assert url == f"https://t.me/SyntheticActualBot?start={share['token']}"
+    async with c.engine.begin() as conn:
+        owner = (await rows(c.engine, account))[0]["id"]
+        repo = Repository(conn, owner)
+        await conn.execute(exercise.update().values(description="а" + "\u0301" * 5000))
+        data = await snapshot(repo, share["program_id"])
+        assert data["exercises"][0]["description"] == "а" + "\u0301" * 5000
+        identifier = await sharing.publish(repo, share["program_id"], c.clock.now())
+        token = await conn.scalar(
+            sa.select(program_share.c.token).where(
+                program_share.c.id == sharing.uid(identifier)
+            )
+        )
+    await c.send("/start " + token, user=202)
+    assert units((await c.current(202))[0].text) <= 4096
+    await c.click("Текст →", user=202)
+    assert units((await c.current(202))[0].text) <= 4096
+
+
+async def test_author_erasure_keeps_imported_copy_and_blocks_pending_preview(client):
+    from gymbot.operations.erasure import erase_rows
+
+    c = client
+    token = await publish(c)
+    await c.send("/start " + token, user=202)
+    await c.click("Добавить себе", user=202)
+    copied = (await rows(c.engine, program_import))[0]
+    c.autoflush = False
+    await c.send("/start " + token, user=303)
+    author = next(
+        a for a in await rows(c.engine, account) if a["telegram_user_id"] == 101
+    )
+    async with c.engine.begin() as conn:
+        await erase_rows(conn, author)
+    before = len(c.transport.sent)
+    await c.flush()
+    assert not any(
+        m.chat_id == 303 and "Описание" in m.text for m in c.transport.sent[before:]
+    )
+    assert not await rows(c.engine, program_share)
+    assert (await rows(c.engine, program_import))[0] == copied
+    assert any(p["id"] == copied["program_id"] for p in await rows(c.engine, program))
+
+
+async def test_actual_backup_restore_does_not_resurrect_revoked_capability(
+    client, tmp_path
+):
+    from gymbot.operations.backup import backup, restore
+    from gymbot.operations.erasure import ErasureLedger
+    from tests.integration.test_pilot import empty_target
+
+    c = client
+    token = await publish(c)
+    await c.send("/start " + token, user=202)
+    await c.click("Добавить себе", user=202)
+    await c.worker.close()
+    ledger = ErasureLedger(tmp_path / "ledger", b"E" * 32)
+    ledger.initialize()
+    archive = tmp_path / "synthetic.enc"
+    await backup(c.engine, archive, b"B" * 32, c.clock.now())
+    async with c.engine.begin() as conn:
+        await conn.execute(program_share.update().values(revoked_at=c.clock.now()))
+    async with empty_target(c.engine) as (target, _):
+        report = await restore(target, archive, b"B" * 32, ledger, c.clock.now())
+        assert report["revision"] == "0013_program_sharing"
+        assert (await rows(target, program_share))[0]["revoked_at"]
+        assert len(await rows(target, program_import)) == 1
+        async with target.begin() as conn:
+            with pytest.raises(CatalogError):
+                await sharing.lookup(conn, token)
+
+
+async def test_snapshot_budget_sql_guard_and_batched_10k_import(database, monkeypatch):
+    from uuid import uuid4
+
+    from gymbot.catalog import plan_snapshot
+    from tests.integration.test_delivery import DeliveryClient
+
+    c = DeliveryClient(database)
+    try:
+        await publish(c)
+        owner = (await rows(database, account))[0]["id"]
+        plan = (await rows(database, program))[0]
+        slot = (await rows(database, plan_slot))[0]
+        async with database.begin() as conn:
+            await conn.execute(plan_set.delete())
+            for i in range(0, 10000, 250):
+                await conn.execute(
+                    plan_set.insert(),
+                    [
+                        dict(
+                            id=uuid4(),
+                            owner_id=owner,
+                            slot_id=slot["id"],
+                            position=k + 1,
+                            raw="15",
+                        )
+                        for k in range(i, i + 250)
+                    ],
+                )
+            data = await plan_snapshot.snapshot(Repository(conn, owner), plan["id"])
+            assert len(data["slots"][0]["sets"]) == 10000
+            identifier = await sharing.publish(
+                Repository(conn, owner), plan["id"], c.clock.now()
+            )
+        await c.send("/start", user=202)
+        recipient = next(
+            a for a in await rows(database, account) if a["telegram_user_id"] == 202
+        )
+        statements = []
+
+        def observe(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("INSERT INTO plan_set"):
+                statements.append(statement)
+
+        sa.event.listen(database.sync_engine, "before_cursor_execute", observe)
+        try:
+            async with database.begin() as conn:
+                await sharing.import_plan(Repository(conn, recipient["id"]), identifier)
+        finally:
+            sa.event.remove(database.sync_engine, "before_cursor_execute", observe)
+        assert len(statements) == 40
+        monkeypatch.setattr(plan_snapshot, "MAX_BYTES", 512)
+        async with database.begin() as conn:
+            await conn.execute(
+                exercise.update()
+                .where(exercise.c.owner_id == owner)
+                .values(description="а" + "\u0301" * 1000)
+            )
+            with pytest.raises(CatalogError):
+                await plan_snapshot.snapshot(Repository(conn, owner), plan["id"])
+    finally:
+        await c.worker.close()

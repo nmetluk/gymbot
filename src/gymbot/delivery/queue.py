@@ -160,7 +160,7 @@ async def invalid(c, job, ctx, now, *, current_epoch=None):
             )
         )
         if active is None:
-            return "share_revoked"
+            return "cancelled"
     epoch = current_epoch
     if epoch is None:
         epoch = await c.scalar(
