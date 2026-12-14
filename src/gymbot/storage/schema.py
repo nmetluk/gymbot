@@ -615,6 +615,16 @@ outbox.append_column(
 )
 outbox.append_column(sa.Column("timer_generation", sa.BigInteger))
 outbox.append_column(sa.Column("target_message_id", sa.BigInteger))
+outbox.append_column(sa.Column("chart_payload", JSONB))
+outbox.append_constraint(
+    sa.CheckConstraint(
+        "(kind='chart') = (chart_payload IS NOT NULL) AND "
+        "(kind<>'chart' OR (jsonb_typeof(chart_payload)='object' AND chat_id>0 "
+        "AND target_message_id IS NULL AND card_id IS NULL AND work_card_id IS NULL "
+        "AND progress_id IS NULL AND workout_id IS NULL AND NOT menu))",
+        name="outbox_chart",
+    )
+)
 outbox.append_column(sa.Column("delete_before", sa.DateTime(timezone=True)))
 outbox.append_column(
     sa.Column("force_text", sa.Boolean, nullable=False, server_default="false")
@@ -629,7 +639,7 @@ outbox.append_column(
 outbox.append_constraint(
     sa.CheckConstraint(
         "kind IN ('message','card','summary','timer','progress',"
-        "'delete_input','delete_bot')",
+        "'delete_input','delete_bot','chart')",
         name="outbox_kind",
     )
 )

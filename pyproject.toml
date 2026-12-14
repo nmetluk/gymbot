@@ -1,12 +1,13 @@
 [project]
 name = "gymbot"
-version = "0.7.23"
+version = "0.8.0"
 description = "Русскоязычный бот для тренировок: домен, PostgreSQL и Telegram"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "aiogram>=3.34,<4",
     "alembic>=1.15,<2",
     "cryptography>=46",
+    "matplotlib>=3.10,<4",
     "psycopg[binary]>=3.2,<4",
     "regex>=2026.1.15",
     "sqlalchemy[asyncio]>=2.0,<2.1",

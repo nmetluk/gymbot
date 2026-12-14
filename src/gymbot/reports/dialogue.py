@@ -16,6 +16,8 @@ from gymbot.workouts.repository import uid
 class Reports:
     def __init__(self, parent):
         self.parent = parent
+        self.chart_job = None
+        self.chart_series = None
         self.repo = ReportsRepository(parent.work.repo)
 
     @property
@@ -90,6 +92,29 @@ class Reports:
             return "reports.open"
         if not command or not command.startswith("r_"):
             return None
+        if command == "r_chart_send":
+            from gymbot.reports.chart_views import selected_series
+            from gymbot.reports.exercise_chart import METRICS, chart_payload
+            from gymbot.telegram.text_pages import caption
+
+            if current.get("view") != "reports" or current.get("step") != "chart":
+                raise CatalogError("Откройте график упражнения заново.")
+            series = await selected_series(self.repo, current)
+            metric = payload.get("metric")
+            if metric not in series.metrics:
+                raise CatalogError(
+                    "За выбранный период больше нет данных по показателю."
+                )
+            label, unit = METRICS[metric]
+            self.chart_job = (
+                f"{caption(series.name, 180)} · {label} ({unit})",
+                chart_payload(series, metric),
+            )
+            self.chart_series = series
+            self.state = dict(
+                current, step="chart_values", metric=metric, page=0, back=dict(current)
+            )
+            return "reports.chart"
         operation = command[2:]
         work_id = payload.get("workout_id") or current.get("workout_id")
         work = await self.repo.work.get(work_id)
@@ -180,4 +205,8 @@ class Reports:
         return "reports.fact_input"
 
     async def render(self):
+        if self.chart_series is not None and self.state.get("step") == "chart_values":
+            from gymbot.reports.chart_views import render_chart
+
+            return await render_chart(self.repo, self.state, self.chart_series)
         return await ReportViews(self.repo, self.state).render()

@@ -129,6 +129,10 @@ class ReportViews(ScreenTools):
                 "Программа в истории (название из снимка):",
                 rows + [[nav("Назад", s["back"])]],
             )
+        if step in {"chart", "chart_values"}:
+            from gymbot.reports.chart_views import render_chart
+
+            return await render_chart(repo, s)
         if step in {"stats", "exercises", "exercise", "records"}:
             return await StatisticsViews(self.repo, self.state).render()
         work = await repo.work.get(s["workout_id"])

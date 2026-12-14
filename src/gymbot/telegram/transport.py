@@ -19,6 +19,7 @@ from aiogram.exceptions import (
     TelegramUnauthorizedError,
 )
 from aiogram.types import (
+    BufferedInputFile,
     InlineKeyboardMarkup,
     KeyboardButton,
     MessageEntity,
@@ -54,6 +55,7 @@ class Outgoing:
     message_id: int | None = None
     entities: list[dict] | None = None
     keyboard_only: bool = False
+    photo: bytes | None = None
 
 
 class Transport(Protocol):
@@ -150,7 +152,14 @@ class TelegramTransport:
                 if message.keyboard
                 else (menu_keyboard() if message.menu else None)
             )
-            if message.message_id is not None and message.keyboard_only:
+            if message.photo is not None:
+                result = await self.bot.send_photo(
+                    chat_id=message.chat_id,
+                    photo=BufferedInputFile(message.photo, filename="progress.png"),
+                    caption=message.text,
+                    request_timeout=10,
+                )
+            elif message.message_id is not None and message.keyboard_only:
                 result = await self.bot.edit_message_reply_markup(
                     chat_id=message.chat_id,
                     message_id=message.message_id,

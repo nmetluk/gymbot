@@ -184,4 +184,22 @@ class StatisticsViews(ScreenTools):
             "Лучший полный объём: "
             + measure(max(full_volumes) if full_volumes else None, " кг")
         )
-        return self.text_screen("\n".join(lines), [[back]])
+        return self.text_screen(
+            "\n".join(lines),
+            [
+                [
+                    nav(
+                        "График",
+                        dict(
+                            s,
+                            step="chart",
+                            page=0,
+                            start=start.isoformat(),
+                            end=end.isoformat(),
+                            back=dict(s),
+                        ),
+                    )
+                ],
+                [back],
+            ],
+        )

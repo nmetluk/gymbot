@@ -21,6 +21,8 @@ async def bot_api():
         sent=[],
         answers=[],
         methods=[],
+        photos=[],
+        photo_outcomes=[],
         deletes=[],
         delete_outcomes=[],
     )
@@ -67,8 +69,25 @@ async def bot_api():
                 json.loads(data["reply_markup"]) if "reply_markup" in data else None
             )
             entities = json.loads(data["entities"]) if "entities" in data else None
+            photo = None
+            if method == "sendPhoto":
+                reference = data["photo"]
+                assert reference.startswith("attach://")
+                upload = data[reference.removeprefix("attach://")]
+                assert request.content_type == "multipart/form-data"
+                assert upload.filename == "progress.png"
+                photo = upload.file.read()
+                api.photos.append((chat, photo))
+                outcome = api.photo_outcomes.pop(0) if api.photo_outcomes else None
+                if outcome == "disconnect":
+                    request.transport.close()
+                    return web.Response()
+                if outcome is not None:
+                    return web.json_response(outcome, status=outcome["error_code"])
             previous = api.messages.get((chat, identifier))
-            value = data.get("text", previous.text if previous else "")
+            value = data.get(
+                "caption", data.get("text", previous.text if previous else "")
+            )
             if method == "editMessageReplyMarkup" and previous:
                 entities = previous.entities
             outgoing = Outgoing(
@@ -77,6 +96,7 @@ async def bot_api():
                 keyboard=keyboard,
                 message_id=identifier,
                 entities=entities,
+                photo=photo,
             )
             api.sent.append(outgoing)
             api.messages[(chat, identifier)] = outgoing

@@ -438,7 +438,7 @@ class Application:
                                 owner,
                                 screen,
                                 finalize=catalogue.finalize,
-                                replace=reason == "start"
+                                replace=reason in {"start", "reports.chart"}
                                 or (
                                     reason == "workout.prompt"
                                     and action
@@ -588,6 +588,21 @@ class Application:
                             "source_set_id": notice["source_set_id"],
                         },
                     )
+            if reason == "reports.chart":
+                caption, snapshot = catalogue.reports.chart_job
+                await connection.execute(
+                    outbox.insert().values(
+                        event_id=event_id,
+                        bot_id=self.bot_id,
+                        chat_id=message.chat.id,
+                        semantic_key=f"chart:{event_id}",
+                        kind="chart",
+                        text=caption,
+                        chart_payload=snapshot,
+                        available_at=now,
+                        delivery_epoch=cursor["delivery_epoch"],
+                    )
+                )
             if response is not None:
                 await connection.execute(
                     outbox.insert().values(
