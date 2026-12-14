@@ -12,6 +12,7 @@ dependencies = [
     "regex>=2026.1.15",
     "sqlalchemy[asyncio]>=2.0,<2.1",
     "tzdata>=2026.6",
+    "xlsxwriter>=3.2,<4",
 ]
 
 [dependency-groups]
