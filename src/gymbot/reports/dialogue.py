@@ -17,6 +17,7 @@ class Reports:
     def __init__(self, parent):
         self.parent = parent
         self.chart_job = None
+        self.export_job = None
         self.chart_series = None
         self.repo = ReportsRepository(parent.work.repo)
 
@@ -92,6 +93,25 @@ class Reports:
             return "reports.open"
         if not command or not command.startswith("r_"):
             return None
+        if command == "r_export_send":
+            from gymbot.reports.export_data import pending, snapshot
+
+            if current.get("view") != "reports" or current.get("step") != "export":
+                raise CatalogError("Откройте экспорт из статистики заново.")
+            data = await snapshot(self.repo, current, payload.get("fmt"))
+            already = await pending(self.repo, data)
+            self.state = dict(
+                current,
+                export_notice=(
+                    "Такой файл уже в очереди. Дождитесь доставки."
+                    if already
+                    else "Файл поставлен в очередь. Снимок данных зафиксирован сейчас."
+                ),
+            )
+            if already:
+                return "reports.export_pending"
+            self.export_job = data
+            return "reports.export"
         if command == "r_chart_send":
             from gymbot.reports.chart_views import selected_series
             from gymbot.reports.exercise_chart import METRICS, chart_payload

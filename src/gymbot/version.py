@@ -1,4 +1,4 @@
 """Версии исполняемого сервиса и требуемой структуры БД."""
 
-SERVICE_VERSION = "0.8.0"
-DATABASE_REVISION = "0011_exercise_chart"
+SERVICE_VERSION = "0.9.0"
+DATABASE_REVISION = "0012_results_export"

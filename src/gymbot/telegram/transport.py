@@ -56,6 +56,8 @@ class Outgoing:
     entities: list[dict] | None = None
     keyboard_only: bool = False
     photo: bytes | None = None
+    document: bytes | None = None
+    filename: str | None = None
 
 
 class Transport(Protocol):
@@ -152,7 +154,16 @@ class TelegramTransport:
                 if message.keyboard
                 else (menu_keyboard() if message.menu else None)
             )
-            if message.photo is not None:
+            if message.document is not None:
+                result = await self.bot.send_document(
+                    chat_id=message.chat_id,
+                    document=BufferedInputFile(
+                        message.document, filename=message.filename
+                    ),
+                    caption=message.text,
+                    request_timeout=10,
+                )
+            elif message.photo is not None:
                 result = await self.bot.send_photo(
                     chat_id=message.chat_id,
                     photo=BufferedInputFile(message.photo, filename="progress.png"),

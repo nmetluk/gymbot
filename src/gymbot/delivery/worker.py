@@ -495,6 +495,10 @@ class Worker:
             ):
                 await chat_cleanup.after_delivery(c, job, now)
             await record(c, job, now, status)
+            if job["kind"] == "export":
+                from gymbot.reports.export_data import delivery_notice
+
+                await delivery_notice(c, job, now, status)
 
     @protected(Code.DELIVERY)
     async def run_once(self):
@@ -525,6 +529,17 @@ class Worker:
                 )
             if identifier is None:
                 return True
+            if job["kind"] == "export":
+                from gymbot.reports.export_data import render_document
+
+                try:
+                    job["document"] = await asyncio.to_thread(
+                        render_document, job["export_payload"]
+                    )
+                    job["filename"] = "results." + job["export_payload"]["format"]
+                except Exception:
+                    await self._return_unstarted(job, "export_render_failed")
+                    return True
             if job["kind"] == "chart":
                 from gymbot.reports.exercise_chart import render_png
 
@@ -610,6 +625,12 @@ class Worker:
                 if bad == "suppressed_restore":
                     self.lifecycle.fenced = True
                 await settle(c, job, bad, now, "unstarted_fence")
+                return
+            if reason == "export_render_failed":
+                from gymbot.reports.export_data import delivery_notice
+
+                await settle(c, job, "failed", now, reason)
+                await delivery_notice(c, job, now, "failed")
                 return
             if reason == "chart_render_failed":
                 await settle(c, job, "failed", now, reason)
@@ -777,6 +798,8 @@ class Worker:
                             job["entities"],
                             job["keyboard_only"],
                             photo=job.get("photo"),
+                            document=job.get("document"),
+                            filename=job.get("filename"),
                         )
                     ),
                     10,

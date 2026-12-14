@@ -84,6 +84,10 @@ async def expire(c, bot_id, now, *, epoch):
             )
         else:
             await settle(c, job, "uncertain", now, "lease_expired")
+            if job["kind"] == "export":
+                from gymbot.reports.export_data import delivery_notice
+
+                await delivery_notice(c, job, now, "uncertain")
             if job["kind"] == "timer":
                 await c.execute(
                     work_timer.update()

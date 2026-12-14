@@ -615,6 +615,24 @@ outbox.append_column(
 )
 outbox.append_column(sa.Column("timer_generation", sa.BigInteger))
 outbox.append_column(sa.Column("target_message_id", sa.BigInteger))
+outbox.append_column(sa.Column("export_payload", JSONB(none_as_null=True)))
+outbox.append_constraint(
+    sa.CheckConstraint(
+        "(kind='export') = (export_payload IS NOT NULL) AND "
+        "(kind<>'export' OR (jsonb_typeof(export_payload)='object' AND "
+        "export_payload ?& ARRAY['format','count'] AND "
+        "export_payload->>'format' IS NOT NULL AND "
+        "export_payload->>'format' IN ('csv','xlsx') AND "
+        "jsonb_typeof(export_payload->'count')='number' AND "
+        "((status IN ('queued','retry','sending') AND export_payload ? 'rows' AND "
+        "jsonb_typeof(export_payload->'rows')='array') OR "
+        "(status NOT IN ('queued','retry','sending') AND NOT export_payload ? 'rows')) "
+        "AND chat_id>0 "
+        "AND target_message_id IS NULL AND card_id IS NULL AND work_card_id IS NULL "
+        "AND progress_id IS NULL AND workout_id IS NULL AND NOT menu))",
+        name="outbox_export",
+    )
+)
 outbox.append_column(sa.Column("chart_payload", JSONB(none_as_null=True)))
 outbox.append_constraint(
     sa.CheckConstraint(
@@ -639,7 +657,7 @@ outbox.append_column(
 outbox.append_constraint(
     sa.CheckConstraint(
         "kind IN ('message','card','summary','timer','progress',"
-        "'delete_input','delete_bot','chart')",
+        "'delete_input','delete_bot','chart','export')",
         name="outbox_kind",
     )
 )
