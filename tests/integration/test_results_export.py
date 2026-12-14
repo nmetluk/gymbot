@@ -367,3 +367,37 @@ async def test_statistics_period_survives_month_change_before_export(client):
     assert "2026-12-01" in (await c.current())[0].text
     await c.click("CSV")
     assert len(await jobs(c)) == 1
+
+
+async def test_worker_reads_one_snapshot_only_and_keeps_complete_document(client):
+    c = client
+    await open_export(c, ("10",))
+    c.autoflush = False
+    await c.click("CSV")
+    (job,) = await jobs(c)
+    payload = job["export_payload"]
+    payload["rows"][0][2] = "А" * 500000
+    async with c.engine.begin() as conn:
+        await conn.execute(
+            outbox.update()
+            .where(outbox.c.id == job["id"])
+            .values(export_payload=payload)
+        )
+    payload_reads = []
+
+    def observe(conn, cursor, statement, parameters, context, executemany):
+        if cursor.description:
+            names = {description[0] for description in cursor.description}
+            if names & {"export_payload", "chart_payload"}:
+                payload_reads.append(names)
+
+    sa.event.listen(c.engine.sync_engine, "after_cursor_execute", observe)
+    try:
+        await c.flush()
+    finally:
+        sa.event.remove(c.engine.sync_engine, "after_cursor_execute", observe)
+    assert len(payload_reads) == 1
+    sent = c.transport.messages[(101, (await jobs(c))[0]["message_id"])]
+    # csv.reader имеет небольшой глобальный предел поля: проверяем байты напрямую.
+    assert ("А" * 500000).encode() in sent.document
+    assert "rows" not in (await jobs(c))[0]["export_payload"]

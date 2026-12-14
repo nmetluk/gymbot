@@ -34,6 +34,12 @@ TERMINAL = {
 DELETE_KINDS = ("delete_input", "delete_bot")
 READY = ("queued", "retry")
 EPOCH_START = datetime(1970, 1, 1, tzinfo=UTC)
+# Планирование/lease/finish не должны материализовать большие снимки медиа.
+OUTBOX_METADATA = tuple(
+    column
+    for column in outbox.c
+    if column.name not in {"export_payload", "chart_payload"}
+)
 
 
 async def one(c, statement):

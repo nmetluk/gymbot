@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from gymbot.catalog.repository import CatalogError
-from gymbot.delivery.queue import one, settle
+from gymbot.delivery.queue import OUTBOX_METADATA, one, settle
 from gymbot.storage.events import write_event
 from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import (
@@ -130,7 +130,7 @@ async def scan(c, bot_id, now, *, restart=False, expected_epoch=None):
             jobs = (
                 (
                     await c.execute(
-                        sa.select(outbox).where(
+                        sa.select(*OUTBOX_METADATA).where(
                             outbox.c.workout_id == identifier,
                             outbox.c.kind == "timer",
                             outbox.c.timer_generation == timer["generation"],
