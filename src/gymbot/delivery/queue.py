@@ -265,7 +265,9 @@ async def materialize(c, job, ctx):
         target_message_id=panel["message_id"],
     )
     await c.execute(outbox.update().where(outbox.c.id == job["id"]).values(**values))
-    return dict(job, **values)
+    return dict(
+        job, **values, publication_id=panel.get("share_id") if job["card_id"] else None
+    )
 
 
 async def coalesce(c, job, now):

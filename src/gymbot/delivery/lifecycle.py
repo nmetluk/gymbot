@@ -116,13 +116,23 @@ class SenderLifecycle:
                 ).format(sql.Identifier(self.schema))
                 values = (self.bot_id,)
             else:
+                eligible = sql.SQL("")
+                values = (job["id"], job["lease_token"], now)
+                if job.get("publication_id"):
+                    eligible = sql.SQL(
+                        " AND EXISTS(SELECT 1 FROM {}.program_share "
+                        "WHERE id=%s AND revoked_at IS NULL)"
+                    ).format(sql.Identifier(self.schema))
+                    values += (job["publication_id"],)
                 query = sql.SQL(
                     "SELECT pg_backend_pid(),delivery_epoch, EXISTS(SELECT 1 FROM "
                     "{}.outbox WHERE id=%s AND status='sending' AND lease_token=%s "
-                    "AND dispatch_admitted AND lease_until>%s) FROM {}.poll_cursor "
+                    "AND dispatch_admitted AND lease_until>%s {}) FROM {}.poll_cursor "
                     "WHERE bot_id=%s"
-                ).format(sql.Identifier(self.schema), sql.Identifier(self.schema))
-                values = (job["id"], job["lease_token"], now, self.bot_id)
+                ).format(
+                    sql.Identifier(self.schema), eligible, sql.Identifier(self.schema)
+                )
+                values += (self.bot_id,)
             cursor = await connection.execute(query, values)
             row = await cursor.fetchone()
             if row is None or row[:2] != (self.backend_pid, self.epoch):

@@ -802,6 +802,10 @@ class Worker:
             await complete(self._release_untransmitted(job))
             return False
         if not active:
+            if self.lifecycle.alive:
+                # Guard ответил, HTTP точно не начат; отзыв/пропажа публикации
+                # не должны оставлять admitted lease для будущего uncertain.
+                await complete(self._release_untransmitted(job))
             return False
         started = perf_counter()
         emit(Code.DELIVERY, Outcome.OK, phase="attempt")

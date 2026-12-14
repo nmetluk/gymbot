@@ -389,3 +389,51 @@ async def test_snapshot_budget_sql_guard_and_batched_10k_import(database, monkey
                 await plan_snapshot.snapshot(Repository(conn, owner), plan["id"])
     finally:
         await c.worker.close()
+
+
+@pytest.mark.parametrize("remove", ["revoke", "erase"])
+async def test_publication_final_guard_rechecks_after_admit(client, remove):
+    import asyncio
+
+    from gymbot.operations.erasure import erase_rows
+    from gymbot.storage.schema import outbox
+
+    c = client
+    token = await publish(c)
+    revoke = await c.button("Отозвать ссылку")
+    c.autoflush = False
+    await c.send("/start " + token, user=202)
+    c.clock.advance()
+    reached, resume = asyncio.Event(), asyncio.Event()
+    original = c.worker.lifecycle.active
+
+    async def hold(*args, **kwargs):
+        if (kwargs.get("job") or {}).get("chat_id") == 202:
+            reached.set()
+            await resume.wait()
+        return await original(*args, **kwargs)
+
+    c.worker.lifecycle.active = hold
+    boundary = len(c.transport.sent)
+    task = asyncio.create_task(c.worker.run_once())
+    try:
+        await asyncio.wait_for(reached.wait(), 5)
+        if remove == "revoke":
+            await c.update(c.callback(*revoke))
+        else:
+            author = next(
+                a for a in await rows(c.engine, account) if a["telegram_user_id"] == 101
+            )
+            async with c.engine.begin() as conn:
+                await erase_rows(conn, author)
+    finally:
+        resume.set()
+        await asyncio.wait_for(task, 5)
+        c.worker.lifecycle.active = original
+    assert not any(m.chat_id == 202 for m in c.transport.sent[boundary:])
+    jobs = [
+        j for j in await rows(c.engine, outbox) if j["chat_id"] == 202 and j["card_id"]
+    ]
+    assert jobs and all(
+        j["status"] == "cancelled" and j["lease_token"] is None for j in jobs
+    )
