@@ -649,8 +649,16 @@ class Application:
                         delivery_epoch=cursor["delivery_epoch"],
                     )
                 )
-            if reason == "reports.export":
-                snapshot = catalogue.reports.export_job
+            if reason in {"reports.export", "catalog.program_export"}:
+                if reason == "catalog.program_export":
+                    snapshot = catalogue.program_export_job
+                    caption = "Сохранённая программа · снимок на момент запроса."
+                else:
+                    snapshot = catalogue.reports.export_job
+                    caption = (
+                        f"Результаты · {len(snapshot['rows'])} подходов · "
+                        f"{snapshot['zone']}. Снимок на момент запроса."
+                    )
                 await connection.execute(
                     outbox.insert().values(
                         event_id=event_id,
@@ -658,10 +666,7 @@ class Application:
                         chat_id=message.chat.id,
                         semantic_key=f"export:{event_id}",
                         kind="export",
-                        text=(
-                            f"Результаты · {len(snapshot['rows'])} подходов · "
-                            f"{snapshot['zone']}. Снимок на момент запроса."
-                        ),
+                        text=caption,
                         export_payload=snapshot,
                         available_at=now,
                         delivery_epoch=cursor["delivery_epoch"],

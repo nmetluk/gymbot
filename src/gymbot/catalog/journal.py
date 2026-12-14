@@ -8,6 +8,7 @@ SCREENS = frozenset(
         "programs",
         "exercises",
         "program",
+        "program_export",
         "add",
         "slot",
         "exercise",

@@ -120,6 +120,10 @@ async def render(self, state):
                 ],
             )
         return Screen("\n".join(lines), rows)
+    if view == "program_export":
+        from gymbot.catalog.program_export import screen
+
+        return await screen(self.repo, state)
     if view == "add":
         return Screen(
             "Добавить упражнение. Введите название или выберите действие ниже.",

@@ -202,12 +202,12 @@ async def snapshot(repo, state, fmt):
     return payload
 
 
-async def pending(repo, payload):
-    return await repo.c.scalar(
+async def pending(connection, owner_id, payload):
+    return await connection.scalar(
         sa.select(outbox.c.id)
         .join(event, event.c.id == outbox.c.event_id)
         .where(
-            event.c.owner_id == repo.owner["id"],
+            event.c.owner_id == owner_id,
             outbox.c.kind == "export",
             outbox.c.status.in_(["queued", "retry", "sending"]),
             outbox.c.export_payload == payload,
@@ -217,9 +217,10 @@ async def pending(repo, payload):
 
 
 def render_document(payload):
-    from gymbot.reports.export_files import render_export
+    from gymbot.reports.export_files import PROGRAM, RESULTS, render_export
 
-    data = render_export(payload["format"], payload["rows"])
+    layout = PROGRAM if payload.get("document_type") == "program" else RESULTS
+    data = render_export(payload["format"], payload["rows"], layout=layout)
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("Файл слишком большой")
     return data
@@ -229,11 +230,11 @@ async def delivery_notice(c, job, now, status):
     if status not in {"failed", "uncertain"}:
         return
     text = (
-        "Неизвестно, доставлен ли файл результатов. Проверьте чат. "
+        "Неизвестно, доставлен ли файл. Проверьте чат. "
         "При новом запросе возможна копия."
         if status == "uncertain"
-        else "Не удалось подготовить или доставить файл результатов. "
-        "Попробуйте меньший период или другой формат в «Моя статистика → Экспорт»."
+        else "Не удалось подготовить или доставить файл. "
+        "Попробуйте выбрать другой формат и запросить файл снова."
     )
     await c.execute(
         insert(outbox)

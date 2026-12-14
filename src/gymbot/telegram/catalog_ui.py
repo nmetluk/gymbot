@@ -153,6 +153,7 @@ class Views:
             "programs": views_lists,
             "exercises": views_lists,
             "program": views_plans,
+            "program_export": views_plans,
             "add": views_plans,
             "slot": views_plans,
             "exercise": views_exercises,

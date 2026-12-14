@@ -559,7 +559,12 @@ class Worker:
                         job["document"] = await asyncio.to_thread(
                             render_document, snapshot
                         )
-                        job["filename"] = "results." + snapshot["format"]
+                        stem = (
+                            "program"
+                            if snapshot.get("document_type") == "program"
+                            else "results"
+                        )
+                        job["filename"] = stem + "." + snapshot["format"]
                     else:
                         from gymbot.reports.exercise_chart import render_png
 
