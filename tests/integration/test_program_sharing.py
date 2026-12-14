@@ -440,3 +440,80 @@ async def test_publication_final_guard_rechecks_after_admit(client, remove):
     assert jobs and all(
         j["status"] == "cancelled" and j["lease_token"] is None for j in jobs
     )
+
+
+@pytest.mark.parametrize("populated", [False, True])
+async def test_exact_serialized_snapshot_budget_empty_populated_and_escapes(
+    database, monkeypatch, populated
+):
+    from uuid import uuid4
+
+    from gymbot.catalog import plan_snapshot
+    from gymbot.domain import Field, validate_field
+
+    owner, plan = uuid4(), uuid4()
+    name = validate_field(Field.PROGRAM, "а" + "\u0301" * 220)
+    async with database.begin() as conn:
+        await conn.execute(
+            account.insert().values(
+                id=owner,
+                telegram_user_id=101,
+                private_chat_id=101,
+                created_at=sa.func.now(),
+            )
+        )
+        await conn.execute(
+            program.insert().values(id=plan, owner_id=owner, number=1, name=name)
+        )
+        if populated:
+            eid = uuid4()
+            description = 'Кавычки " \\ и перенос\n' + "а" + "\u0301" * 100
+            await conn.execute(
+                exercise.insert().values(
+                    id=eid,
+                    owner_id=owner,
+                    number=1,
+                    name="Жим",
+                    description=description,
+                )
+            )
+            for i in range(2):
+                sid = uuid4()
+                await conn.execute(
+                    plan_slot.insert().values(
+                        id=sid,
+                        owner_id=owner,
+                        program_id=plan,
+                        exercise_id=eid,
+                        position=i + 1,
+                    )
+                )
+                await conn.execute(
+                    plan_set.insert(),
+                    [
+                        dict(
+                            id=uuid4(),
+                            owner_id=owner,
+                            slot_id=sid,
+                            position=k + 1,
+                            raw=v,
+                        )
+                        for k, v in enumerate(["15", 'текст " \\'])
+                    ],
+                )
+        repo = Repository(conn, owner)
+        original = await plan_snapshot.snapshot(repo, plan)
+        raw = json.dumps(original, ensure_ascii=False).encode("utf-8")
+        assert len(raw) > len(name.encode("utf-8"))
+        if populated:
+            assert original["exercises"][0]["description"] == description
+            assert b"\\n" in raw and b'\\"' in raw
+        monkeypatch.setattr(plan_snapshot, "MAX_BYTES", len(raw))
+        assert await plan_snapshot.snapshot(repo, plan) == original
+        monkeypatch.setattr(plan_snapshot, "MAX_BYTES", len(raw) - 1)
+        with pytest.raises(CatalogError):
+            await plan_snapshot.snapshot(repo, plan)
+        if not populated:
+            monkeypatch.setattr(plan_snapshot, "MAX_BYTES", 512)
+            with pytest.raises(CatalogError):
+                await plan_snapshot.snapshot(repo, plan)

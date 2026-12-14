@@ -41,11 +41,15 @@ async def snapshot(repo, program_id):
         slots=[],
     )
     used, refs, by_id = encoded_size(result), {}, {}
+    if used > MAX_BYTES:
+        raise too_large()
 
-    def consume(value):
+    def consume(value, has_items):
         nonlocal used
-        used += encoded_size(value) + 2
-        if used > MAX_BYTES - 1024:
+        # json.dumps default separators: запятая и пробел только между
+        # элементами. Пустые [] и все ключи уже учтены в исходной оболочке.
+        used += encoded_size(value) + (2 if has_items else 0)
+        if used > MAX_BYTES:
             raise too_large()
 
     # Описание передаётся только один раз на упражнение, а не для каждого подхода.
@@ -80,7 +84,7 @@ async def snapshot(repo, program_id):
             key = f"e{len(refs) + 1}"
             refs[row["id"]] = key
             item = dict(key=key, name=row["name"], description=row["description"])
-            consume(item)
+            consume(item, bool(result["exercises"]))
             result["exercises"].append(item)
     slots = (
         sa.select(
@@ -103,7 +107,7 @@ async def snapshot(repo, program_id):
                 rest=row["rest"],
                 sets=[],
             )
-            consume(item)
+            consume(item, bool(result["slots"]))
             by_id[row["id"]] = item
             result["slots"].append(item)
     large = sa.func.octet_length(plan_set.c.raw) > MAX_BYTES
@@ -128,6 +132,6 @@ async def snapshot(repo, program_id):
             count += 1
             if count > MAX_ITEMS or row["large"]:
                 raise too_large()
-            consume(row["raw"])
+            consume(row["raw"], bool(by_id[row["slot_id"]]["sets"]))
             by_id[row["slot_id"]]["sets"].append(row["raw"])
     return result
