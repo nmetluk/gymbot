@@ -2,7 +2,13 @@
 
 import sqlalchemy as sa
 
-from gymbot.delivery.queue import DELETE_KINDS, lock_context, one, settle
+from gymbot.delivery.queue import (
+    DELETE_KINDS,
+    OUTBOX_METADATA,
+    lock_context,
+    one,
+    settle,
+)
 from gymbot.storage.locks import mutation_guard
 from gymbot.storage.schema import outbox, poll_cursor, work_timer
 
@@ -12,7 +18,7 @@ async def expire(c, bot_id, now, *, epoch):
     candidates = (
         (
             await c.execute(
-                sa.select(outbox)
+                sa.select(*OUTBOX_METADATA)
                 .where(
                     outbox.c.bot_id == bot_id,
                     outbox.c.delivery_epoch == epoch,
@@ -29,7 +35,10 @@ async def expire(c, bot_id, now, *, epoch):
     for candidate in candidates:
         ctx = await lock_context(c, candidate)
         job = await one(
-            c, sa.select(outbox).where(outbox.c.id == candidate["id"]).with_for_update()
+            c,
+            sa.select(*OUTBOX_METADATA)
+            .where(outbox.c.id == candidate["id"])
+            .with_for_update(),
         )
         if job is None or job["status"] != "sending" or job["lease_until"] > now:
             continue
@@ -84,6 +93,10 @@ async def expire(c, bot_id, now, *, epoch):
             )
         else:
             await settle(c, job, "uncertain", now, "lease_expired")
+            if job["kind"] == "export":
+                from gymbot.reports.export_data import delivery_notice
+
+                await delivery_notice(c, job, now, "uncertain")
             if job["kind"] == "timer":
                 await c.execute(
                     work_timer.update()
@@ -105,7 +118,7 @@ async def fence(c, bot_id, now):
     candidates = (
         (
             await c.execute(
-                sa.select(outbox).where(
+                sa.select(*OUTBOX_METADATA).where(
                     outbox.c.bot_id == bot_id,
                     outbox.c.delivery_epoch < epoch,
                     outbox.c.status.in_(["queued", "retry", "sending"]),
@@ -118,7 +131,10 @@ async def fence(c, bot_id, now):
     for candidate in candidates:
         await lock_context(c, candidate)
         job = await one(
-            c, sa.select(outbox).where(outbox.c.id == candidate["id"]).with_for_update()
+            c,
+            sa.select(*OUTBOX_METADATA)
+            .where(outbox.c.id == candidate["id"])
+            .with_for_update(),
         )
         if (
             job is not None

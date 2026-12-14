@@ -115,7 +115,7 @@ async def test_new_backup_unadmitted_lease_is_still_fenced_after_restore(
     await backup(database, archive, b"B" * 32, clock.now())
     async with empty_target(database) as (target, _):
         report = await restore(target, archive, b"B" * 32, ledger, clock.now())
-        assert report["revision"] == "0011_exercise_chart"
+        assert report["revision"] == "0012_results_export"
         wire = MemoryTransport()
         fresh = Worker(target, BOT, wire, clock)
         try:

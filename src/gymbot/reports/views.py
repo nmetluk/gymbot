@@ -129,6 +129,10 @@ class ReportViews(ScreenTools):
                 "Программа в истории (название из снимка):",
                 rows + [[nav("Назад", s["back"])]],
             )
+        if step == "export":
+            from gymbot.reports.export_data import export_screen
+
+            return export_screen(repo, s)
         if step in {"chart", "chart_values"}:
             from gymbot.reports.chart_views import render_chart
 

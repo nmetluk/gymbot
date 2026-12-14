@@ -22,6 +22,8 @@ async def bot_api():
         answers=[],
         methods=[],
         photos=[],
+        documents=[],
+        document_outcomes=[],
         photo_outcomes=[],
         deletes=[],
         delete_outcomes=[],
@@ -70,6 +72,22 @@ async def bot_api():
             )
             entities = json.loads(data["entities"]) if "entities" in data else None
             photo = None
+            document, filename = None, None
+            if method == "sendDocument":
+                reference = data["document"]
+                assert reference.startswith("attach://")
+                upload = data[reference.removeprefix("attach://")]
+                assert request.content_type == "multipart/form-data"
+                filename, document = upload.filename, upload.file.read()
+                api.documents.append((chat, filename, document))
+                outcome = (
+                    api.document_outcomes.pop(0) if api.document_outcomes else None
+                )
+                if outcome == "disconnect":
+                    request.transport.close()
+                    return web.Response()
+                if outcome is not None:
+                    return web.json_response(outcome, status=outcome["error_code"])
             if method == "sendPhoto":
                 reference = data["photo"]
                 assert reference.startswith("attach://")
@@ -97,6 +115,8 @@ async def bot_api():
                 message_id=identifier,
                 entities=entities,
                 photo=photo,
+                document=document,
+                filename=filename,
             )
             api.sent.append(outgoing)
             api.messages[(chat, identifier)] = outgoing

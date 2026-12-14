@@ -13,6 +13,7 @@ from gymbot.delivery.completion import complete
 from gymbot.delivery.lifecycle import SenderLifecycle
 from gymbot.delivery.queue import (
     DELETE_KINDS,
+    OUTBOX_METADATA,
     READY,
     budget,
     coalesce,
@@ -172,7 +173,7 @@ class Worker:
                 ctx = await lock_context(c, candidate)
                 job = await one(
                     c,
-                    sa.select(outbox)
+                    sa.select(*OUTBOX_METADATA)
                     .where(outbox.c.id == candidate["id"])
                     .with_for_update(),
                 )
@@ -257,7 +258,9 @@ class Worker:
             ctx = await lock_context(c, claimed)
             job = await one(
                 c,
-                sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
+                sa.select(*OUTBOX_METADATA)
+                .where(outbox.c.id == claimed["id"])
+                .with_for_update(),
             )
             if (
                 job is None
@@ -310,7 +313,10 @@ class Worker:
                 )
             ctx = await lock_context(c, job)
             current = await one(
-                c, sa.select(outbox).where(outbox.c.id == job["id"]).with_for_update()
+                c,
+                sa.select(*OUTBOX_METADATA)
+                .where(outbox.c.id == job["id"])
+                .with_for_update(),
             )
             if current is None or not job["dispatch_admitted"]:
                 # Удаление не отменяет реальный общий Retry-After, применённый выше.
@@ -495,6 +501,10 @@ class Worker:
             ):
                 await chat_cleanup.after_delivery(c, job, now)
             await record(c, job, now, status)
+            if job["kind"] == "export":
+                from gymbot.reports.export_data import delivery_notice
+
+                await delivery_notice(c, job, now, status)
 
     @protected(Code.DELIVERY)
     async def run_once(self):
@@ -525,16 +535,40 @@ class Worker:
                 )
             if identifier is None:
                 return True
-            if job["kind"] == "chart":
-                from gymbot.reports.exercise_chart import render_png
-
-                try:
-                    job["photo"] = await asyncio.to_thread(
-                        render_png, job["chart_payload"]
+            if job["kind"] in {"export", "chart"}:
+                field = (
+                    outbox.c.export_payload
+                    if job["kind"] == "export"
+                    else outbox.c.chart_payload
+                )
+                async with self.engine.connect() as c:
+                    snapshot = await c.scalar(
+                        sa.select(field).where(
+                            outbox.c.id == job["id"],
+                            outbox.c.status == "sending",
+                            outbox.c.lease_token == job["lease_token"],
+                            outbox.c.delivery_epoch == self.lifecycle.epoch,
+                        )
                     )
-                except Exception:
-                    await self._return_unstarted(job, "chart_render_failed")
+                if snapshot is None:
                     return True
+                try:
+                    if job["kind"] == "export":
+                        from gymbot.reports.export_data import render_document
+
+                        job["document"] = await asyncio.to_thread(
+                            render_document, snapshot
+                        )
+                        job["filename"] = "results." + snapshot["format"]
+                    else:
+                        from gymbot.reports.exercise_chart import render_png
+
+                        job["photo"] = await asyncio.to_thread(render_png, snapshot)
+                except Exception:
+                    await self._return_unstarted(job, job["kind"] + "_render_failed")
+                    return True
+                finally:
+                    del snapshot
             return await self._dispatch_prepared(
                 job, identifier, claimed["dispatch_not_before"]
             )
@@ -596,7 +630,9 @@ class Worker:
             ctx = await lock_context(c, claimed)
             job = await one(
                 c,
-                sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
+                sa.select(*OUTBOX_METADATA)
+                .where(outbox.c.id == claimed["id"])
+                .with_for_update(),
             )
             if (
                 job is None
@@ -610,6 +646,12 @@ class Worker:
                 if bad == "suppressed_restore":
                     self.lifecycle.fenced = True
                 await settle(c, job, bad, now, "unstarted_fence")
+                return
+            if reason == "export_render_failed":
+                from gymbot.reports.export_data import delivery_notice
+
+                await settle(c, job, "failed", now, reason)
+                await delivery_notice(c, job, now, "failed")
                 return
             if reason == "chart_render_failed":
                 await settle(c, job, "failed", now, reason)
@@ -635,7 +677,9 @@ class Worker:
             ctx = await lock_context(c, claimed)
             job = await one(
                 c,
-                sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
+                sa.select(*OUTBOX_METADATA)
+                .where(outbox.c.id == claimed["id"])
+                .with_for_update(),
             )
             if (
                 job is None
@@ -727,7 +771,9 @@ class Worker:
             ctx = await lock_context(c, claimed)
             job = await one(
                 c,
-                sa.select(outbox).where(outbox.c.id == claimed["id"]).with_for_update(),
+                sa.select(*OUTBOX_METADATA)
+                .where(outbox.c.id == claimed["id"])
+                .with_for_update(),
             )
             if (
                 job is None
@@ -777,6 +823,8 @@ class Worker:
                             job["entities"],
                             job["keyboard_only"],
                             photo=job.get("photo"),
+                            document=job.get("document"),
+                            filename=job.get("filename"),
                         )
                     ),
                     10,

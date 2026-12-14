@@ -85,6 +85,18 @@ class StatisticsViews(ScreenTools):
                         nav("По упражнениям", dict(s, step="exercises", page=0)),
                         nav("Рекорды", dict(s, step="records", page=0)),
                     ],
+                    [
+                        nav(
+                            "Экспорт результатов",
+                            dict(
+                                s,
+                                step="export",
+                                page=0,
+                                export_bounds=[start.isoformat(), end.isoformat()],
+                                export_zone=repo.owner["zone"],
+                            ),
+                        )
+                    ],
                     [home_link()],
                 ],
             )

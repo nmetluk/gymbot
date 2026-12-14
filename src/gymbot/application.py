@@ -603,6 +603,24 @@ class Application:
                         delivery_epoch=cursor["delivery_epoch"],
                     )
                 )
+            if reason == "reports.export":
+                snapshot = catalogue.reports.export_job
+                await connection.execute(
+                    outbox.insert().values(
+                        event_id=event_id,
+                        bot_id=self.bot_id,
+                        chat_id=message.chat.id,
+                        semantic_key=f"export:{event_id}",
+                        kind="export",
+                        text=(
+                            f"Результаты · {len(snapshot['rows'])} подходов · "
+                            f"{snapshot['zone']}. Снимок на момент запроса."
+                        ),
+                        export_payload=snapshot,
+                        available_at=now,
+                        delivery_epoch=cursor["delivery_epoch"],
+                    )
+                )
             if response is not None:
                 await connection.execute(
                     outbox.insert().values(

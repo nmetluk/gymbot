@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import sqlalchemy as sa
 
-from gymbot.delivery.queue import DELETE_KINDS, READY
+from gymbot.delivery.queue import DELETE_KINDS, OUTBOX_METADATA, READY
 from gymbot.storage.schema import (
     card,
     delivery_budget,
@@ -130,7 +130,7 @@ async def ready_heads(c, bot_id, now, epoch):
     candidates = (
         (
             await c.execute(
-                sa.select(outbox)
+                sa.select(*OUTBOX_METADATA)
                 .join(heads, heads.c.job_id == outbox.c.id)
                 .where(heads.c.position == 1)
                 # Сначала давнее обслуживание чата, затем локальный приоритет.
