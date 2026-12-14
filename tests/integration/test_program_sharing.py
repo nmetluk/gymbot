@@ -103,11 +103,14 @@ async def test_cleared_chat_normal_deep_link_unknown_and_old_preview(client):
     assert (await c.current(202))[1] != old_mid
     await c.update(c.callback(*old_add, user=202))
     assert not await rows(c.engine, program_import)
-    for value in ("p_" + "x" * 32, "bad_argument"):
+    for value in ("p_" + "x" * 32, "p_невалидный"):
         before = (await c.current(202))[1]
         await c.send("/start " + value, user=202)
         msg, mid = await c.current(202)
         assert mid != before and "недоступна или отозвана" in msg.text
+        assert value not in json.dumps(
+            await rows(c.engine, event), default=str, ensure_ascii=False
+        )
     assert (await rows(c.engine, dialog))[1]["state"]["view"] == "main"
 
 

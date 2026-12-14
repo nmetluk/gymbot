@@ -274,10 +274,9 @@ class Application:
                                         event_kind = (
                                             "workout.input." + current["state"]["step"]
                                         )
-                                    if (
-                                        command == "/start"
-                                        and message.text.partition(" ")[2].strip()
-                                    ):
+                                    if command == "/start" and message.text.partition(
+                                        " "
+                                    )[2].strip().startswith("p_"):
                                         from gymbot.catalog.sharing import lookup
 
                                         try:
