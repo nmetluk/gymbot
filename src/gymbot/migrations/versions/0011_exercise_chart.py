@@ -13,7 +13,7 @@ KINDS = "'message','card','summary','timer','progress','delete_input','delete_bo
 
 
 def upgrade():
-    op.add_column("outbox", Column("chart_payload", JSONB))
+    op.add_column("outbox", Column("chart_payload", JSONB(none_as_null=True)))
     op.drop_constraint("outbox_kind", "outbox", type_="check")
     op.create_check_constraint("outbox_kind", "outbox", f"kind IN ({KINDS},'chart')")
     op.create_check_constraint(

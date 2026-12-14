@@ -615,7 +615,7 @@ outbox.append_column(
 )
 outbox.append_column(sa.Column("timer_generation", sa.BigInteger))
 outbox.append_column(sa.Column("target_message_id", sa.BigInteger))
-outbox.append_column(sa.Column("chart_payload", JSONB))
+outbox.append_column(sa.Column("chart_payload", JSONB(none_as_null=True)))
 outbox.append_constraint(
     sa.CheckConstraint(
         "(kind='chart') = (chart_payload IS NOT NULL) AND "
