@@ -126,7 +126,15 @@ async def execute(command, *, file=None, roles=None):
         from gymbot.operations.erasure import replay
 
         await replay(engine, ledger, datetime.now(UTC))
-        application = Application(engine, settings.bot_id, erasure_ledger=ledger)
+        bot_username = None
+        if command == "poll":
+            identity = await bot.get_me()
+            if identity.id != settings.bot_id:
+                raise ValueError("bot_identity_mismatch")
+            bot_username = identity.username
+        application = Application(
+            engine, settings.bot_id, erasure_ledger=ledger, bot_username=bot_username
+        )
         if command == "poll":
             await Poller(application, transport).run()
         elif command == "worker":

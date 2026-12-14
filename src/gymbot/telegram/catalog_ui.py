@@ -30,6 +30,7 @@ class Screen:
     text: str
     rows: list[list[Button]]
     editor: object = None
+    share_id: object = None
 
 
 def nav(label, state):

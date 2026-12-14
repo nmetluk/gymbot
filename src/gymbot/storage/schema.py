@@ -223,6 +223,7 @@ sa.Index(
 card = sa.Table(
     "catalog_card",
     metadata,
+    sa.Column("share_id", UUID(as_uuid=True)),
     sa.Column("id", UUID(as_uuid=True), primary_key=True),
     sa.Column(
         "owner_id",
@@ -764,4 +765,41 @@ erasure_receipt = sa.Table(
     sa.Column("subject_digest", sa.Text, nullable=False),
     sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+)
+
+
+# GYM-030: опубликованный неизменяемый план; импортированная копия не зависит от автора.
+program_share = sa.Table(
+    "program_share",
+    metadata,
+    sa.Column("id", UUID(as_uuid=True), primary_key=True),
+    sa.Column("owner_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("program_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("token", sa.Text, nullable=False, unique=True),
+    sa.Column("snapshot", JSONB, nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("revoked_at", sa.DateTime(timezone=True)),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "program_id"], ["program.owner_id", "program.id"]
+    ),
+    sa.CheckConstraint(
+        "length(token)=34 AND jsonb_typeof(snapshot)='object'",
+        name="program_share_value",
+    ),
+)
+sa.Index(
+    "program_share_owner_plan", program_share.c.owner_id, program_share.c.program_id
+)
+program_import = sa.Table(
+    "program_import",
+    metadata,
+    sa.Column(
+        "owner_id", UUID(as_uuid=True), sa.ForeignKey("account.id"), primary_key=True
+    ),
+    # Без FK к публикации: отзыв/стирание автора не затрагивает независимую копию.
+    sa.Column("share_id", UUID(as_uuid=True), primary_key=True),
+    sa.Column("program_id", UUID(as_uuid=True), nullable=False),
+    sa.ForeignKeyConstraint(
+        ["owner_id", "program_id"], ["program.owner_id", "program.id"]
+    ),
 )

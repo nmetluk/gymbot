@@ -41,11 +41,14 @@ POLL_IDLE_RESET_AFTER = timedelta(days=5)
 
 
 class Application:
-    def __init__(self, engine, bot_id: int, clock=None, *, erasure_ledger=None):
+    def __init__(
+        self, engine, bot_id: int, clock=None, *, erasure_ledger=None, bot_username=None
+    ):
         self.engine = engine
         self.bot_id = bot_id
         self.clock = clock or SystemClock()
         self.erasure_ledger = erasure_ledger
+        self.bot_username = bot_username
 
     async def _cursor(self, connection):
         await mutation_guard(connection)
@@ -212,7 +215,13 @@ class Application:
                             .one()
                         )
                         source_state = current["state"]
-                        catalogue = Catalogue(connection, owner, source_state, now)
+                        catalogue = Catalogue(
+                            connection,
+                            owner,
+                            source_state,
+                            now,
+                            bot_username=self.bot_username,
+                        )
                         action, action_payload = None, {}
                         valid_callback = not callback
                         try:
@@ -265,7 +274,39 @@ class Application:
                                         event_kind = (
                                             "workout.input." + current["state"]["step"]
                                         )
-                                    reason = await catalogue.execute(text=text)
+                                    if (
+                                        command == "/start"
+                                        and message.text.partition(" ")[2].strip()
+                                    ):
+                                        from gymbot.catalog.sharing import lookup
+
+                                        try:
+                                            identifier = await lookup(
+                                                connection,
+                                                message.text.partition(" ")[2].strip(),
+                                            )
+                                        except CatalogError:
+                                            identifier = None
+                                        catalogue.state = (
+                                            {
+                                                "view": "shared_plan",
+                                                "id": identifier,
+                                                "back": {"view": "main"},
+                                            }
+                                            if identifier
+                                            else {
+                                                "view": "main",
+                                                "_notice": (
+                                                    "Ссылка недоступна или отозвана."
+                                                ),
+                                            }
+                                        )
+                                        reason = (
+                                            "sharing.preview" if identifier else "start"
+                                        )
+                                        event_kind = "sharing.open"
+                                    else:
+                                        reason = await catalogue.execute(text=text)
                                 if (
                                     catalogue.state.get("view") == "reports"
                                     or source_state.get("view") == "reports"
@@ -400,7 +441,11 @@ class Application:
                         except (CatalogError, InputError) as error:
                             reason = "validation" if valid_callback else "stale"
                             catalogue = Catalogue(
-                                connection, owner, clear_notices(current["state"]), now
+                                connection,
+                                owner,
+                                clear_notices(current["state"]),
+                                now,
+                                bot_username=self.bot_username,
                             )
                             if isinstance(error, EditorConflict):
                                 catalogue.state = {
@@ -438,7 +483,8 @@ class Application:
                                 owner,
                                 screen,
                                 finalize=catalogue.finalize,
-                                replace=reason in {"start", "reports.chart"}
+                                replace=reason
+                                in {"start", "reports.chart", "sharing.preview"}
                                 or (
                                     reason == "workout.prompt"
                                     and action
@@ -447,7 +493,7 @@ class Application:
                                 ),
                             )
                             response = screen.text
-                            show_menu = reason == "start"
+                            show_menu = reason in {"start", "sharing.preview"}
                             await connection.execute(
                                 dialog.update()
                                 .where(dialog.c.owner_id == owner_id)

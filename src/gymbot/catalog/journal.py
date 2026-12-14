@@ -25,6 +25,11 @@ SCREENS = frozenset(
         "input",
         "empty",
         "unavailable",
+        "sharing",
+        "publication",
+        "shared_plan",
+        "share_revoked",
+        "program_export",
     }
 )
 NAVIGATION = frozenset(

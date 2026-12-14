@@ -23,7 +23,7 @@ from gymbot.workouts.dialogue import WorkoutDialogue
 
 
 class Catalogue:
-    def __init__(self, connection, owner, state, now=None):
+    def __init__(self, connection, owner, state, now=None, *, bot_username=None):
         self.connection, self.owner = connection, owner
         self.repo = Repository(connection, owner["id"])
         self.editor = Editor(self.repo)
@@ -31,6 +31,10 @@ class Catalogue:
         self.work = WorkoutDialogue(self, now or SystemClock().now())
         self.reports = Reports(self)
         self.erase_requested = False
+        self.bot_username = bot_username
+        from gymbot.catalog.sharing import Sharing
+
+        self.sharing = Sharing(self)
 
     @staticmethod
     def editor_screen(state):
@@ -49,7 +53,16 @@ class Catalogue:
                     raise CatalogError("Объект изменён. Откройте актуальную версию.")
 
     async def render(self):
-        if self.state.get("view") == "reports":
+        if self.state.get("view") in {
+            "sharing",
+            "publication",
+            "shared_plan",
+            "share_revoked",
+        }:
+            screen = await self.sharing.render()
+            if self.state.get("view") in {"publication", "shared_plan"}:
+                screen.share_id = self.state.get("id")
+        elif self.state.get("view") == "reports":
             screen = await self.reports.render()
         elif self.state.get("view") == "workout":
             screen = await self.work.render()
@@ -125,6 +138,9 @@ class Catalogue:
         if handled is not None:
             return handled
         await self.check_context(data)
+        shared = await self.sharing.execute(action, data)
+        if shared is not None:
+            return shared
         if text is not None:
             if text == "/start":
                 self.state = {"view": "main"}

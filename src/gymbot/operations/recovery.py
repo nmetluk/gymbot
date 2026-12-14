@@ -10,6 +10,7 @@ from gymbot.storage.schema import (
     card,
     notification_key,
     poll_cursor,
+    program_share,
     work_card,
     work_key,
 )
@@ -54,4 +55,6 @@ async def fence_rows(c, now):
                 sent_version=None,
             )
         )
+    # Старый архив не вправе воскресить ранее отозванную capability.
+    await c.execute(program_share.update().values(revoked_at=now))
     return epochs
