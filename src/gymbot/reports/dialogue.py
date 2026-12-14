@@ -99,7 +99,7 @@ class Reports:
             if current.get("view") != "reports" or current.get("step") != "export":
                 raise CatalogError("Откройте экспорт из статистики заново.")
             data = await snapshot(self.repo, current, payload.get("fmt"))
-            already = await pending(self.repo, data)
+            already = await pending(self.repo.c, self.repo.owner["id"], data)
             self.state = dict(
                 current,
                 export_notice=(

@@ -247,6 +247,16 @@ class Repository:
     async def update_program(self, program_id, **values):
         await self.get(program, program_id)
         if values.get("deleted"):
+            from gymbot.storage.schema import program_share
+
+            await self.connection.execute(
+                program_share.update()
+                .where(
+                    program_share.c.owner_id == self.owner_id,
+                    program_share.c.program_id == uid(program_id),
+                )
+                .values(revoked_at=sa.func.now())
+            )
             from gymbot.storage.schema import draft_session
 
             await self.connection.execute(

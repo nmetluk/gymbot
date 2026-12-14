@@ -8,6 +8,7 @@ SCREENS = frozenset(
         "programs",
         "exercises",
         "program",
+        "program_export",
         "add",
         "slot",
         "exercise",
@@ -25,6 +26,10 @@ SCREENS = frozenset(
         "input",
         "empty",
         "unavailable",
+        "sharing",
+        "publication",
+        "shared_plan",
+        "share_revoked",
     }
 )
 NAVIGATION = frozenset(

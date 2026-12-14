@@ -15,6 +15,7 @@ class Button:
     relaxed: bool = False
     disabled: bool = False
     entity: bool = False
+    url: str | None = None
 
     @property
     def display_text(self):
@@ -30,6 +31,7 @@ class Screen:
     text: str
     rows: list[list[Button]]
     editor: object = None
+    share_id: object = None
 
 
 def nav(label, state):
@@ -152,6 +154,7 @@ class Views:
             "programs": views_lists,
             "exercises": views_lists,
             "program": views_plans,
+            "program_export": views_plans,
             "add": views_plans,
             "slot": views_plans,
             "exercise": views_exercises,

@@ -214,6 +214,11 @@ async def present(connection, owner, screen, *, finalize=None, replace=False):
             if button.disabled:
                 buttons.append({"text": caption(button.display_text), "disabled": {}})
                 continue
+            if button.url is not None:
+                buttons.append(
+                    {"text": caption(button.display_text), "url": button.url}
+                )
+                continue
             editor_id = screen.editor["id"] if screen.editor else None
             identity = (
                 editor_id,
@@ -248,6 +253,11 @@ async def present(connection, owner, screen, *, finalize=None, replace=False):
     await connection.execute(
         card.update()
         .where(card.c.id == panel["id"])
-        .values(version=version, text=screen.text, keyboard=keyboard)
+        .values(
+            version=version,
+            text=screen.text,
+            keyboard=keyboard,
+            share_id=screen.share_id,
+        )
     )
     return dict(panel, version=version, keyboard=keyboard)

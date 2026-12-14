@@ -23,14 +23,19 @@ from gymbot.workouts.dialogue import WorkoutDialogue
 
 
 class Catalogue:
-    def __init__(self, connection, owner, state, now=None):
+    def __init__(self, connection, owner, state, now=None, *, bot_username=None):
         self.connection, self.owner = connection, owner
         self.repo = Repository(connection, owner["id"])
         self.editor = Editor(self.repo)
         self.state = deepcopy(state) if state else {"view": "main"}
         self.work = WorkoutDialogue(self, now or SystemClock().now())
         self.reports = Reports(self)
+        self.program_export_job = None
         self.erase_requested = False
+        self.bot_username = bot_username
+        from gymbot.catalog.sharing import Sharing
+
+        self.sharing = Sharing(self)
 
     @staticmethod
     def editor_screen(state):
@@ -49,7 +54,16 @@ class Catalogue:
                     raise CatalogError("Объект изменён. Откройте актуальную версию.")
 
     async def render(self):
-        if self.state.get("view") == "reports":
+        if self.state.get("view") in {
+            "sharing",
+            "publication",
+            "shared_plan",
+            "share_revoked",
+        }:
+            screen = await self.sharing.render()
+            if self.state.get("view") in {"publication", "shared_plan"}:
+                screen.share_id = self.state.get("id")
+        elif self.state.get("view") == "reports":
             screen = await self.reports.render()
         elif self.state.get("view") == "workout":
             screen = await self.work.render()
@@ -125,6 +139,9 @@ class Catalogue:
         if handled is not None:
             return handled
         await self.check_context(data)
+        shared = await self.sharing.execute(action, data)
+        if shared is not None:
+            return shared
         if text is not None:
             if text == "/start":
                 self.state = {"view": "main"}
@@ -153,6 +170,22 @@ class Catalogue:
             else:
                 self.state = {"view": "unavailable"}
                 return "not_available"
+        if action == "program_export_send":
+            from gymbot.catalog.plan_snapshot import snapshot as plan_snapshot
+            from gymbot.catalog.program_export import file_snapshot
+            from gymbot.reports.export_data import pending
+
+            if self.state.get("view") != "program_export":
+                raise CatalogError("Откройте выгрузку из карточки программы.")
+            program_id = self.state["program_id"]
+            plan = await plan_snapshot(self.repo, program_id)
+            snapshot = file_snapshot(plan, program_id, data["format"])
+            if await pending(self.connection, self.owner["id"], snapshot):
+                self.state["_notice"] = "Такой файл уже в очереди. Дождитесь доставки."
+                return "catalog.program_export_pending"
+            self.program_export_job = snapshot
+            self.state["_notice"] = "Файл программы поставлен в очередь."
+            return "catalog.program_export"
         if action == "delete_account_confirm":
             self.erase_requested = True
             return "account.deleted"

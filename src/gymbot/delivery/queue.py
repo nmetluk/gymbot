@@ -14,6 +14,7 @@ from gymbot.storage.schema import (
     event,
     outbox,
     poll_cursor,
+    program_share,
     work_card,
     work_set,
     work_slot,
@@ -151,6 +152,15 @@ async def lock_context(c, job):
 
 
 async def invalid(c, job, ctx, now, *, current_epoch=None):
+    if job["card_id"] and ctx["panel"] and ctx["panel"].get("share_id"):
+        active = await c.scalar(
+            sa.select(program_share.c.id).where(
+                program_share.c.id == ctx["panel"]["share_id"],
+                program_share.c.revoked_at.is_(None),
+            )
+        )
+        if active is None:
+            return "cancelled"
     epoch = current_epoch
     if epoch is None:
         epoch = await c.scalar(
@@ -255,7 +265,9 @@ async def materialize(c, job, ctx):
         target_message_id=panel["message_id"],
     )
     await c.execute(outbox.update().where(outbox.c.id == job["id"]).values(**values))
-    return dict(job, **values)
+    return dict(
+        job, **values, publication_id=panel.get("share_id") if job["card_id"] else None
+    )
 
 
 async def coalesce(c, job, now):
