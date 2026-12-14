@@ -77,7 +77,15 @@ async def test_xlsx_from_same_rows_and_pending_dedup(client):
     await open_export(c, ("10",))
     c.autoflush = False
     await c.click("Excel (XLSX)")
+    c.clock.advance()
+    await c.worker.run_once()  # Доставить свежую панель, оставив документ в очереди.
+    assert not any(m.document for m in c.transport.sent)
     await c.click("Excel (XLSX)")
+    from gymbot.storage.schema import event
+
+    assert any(
+        e["reason"] == "reports.export_pending" for e in await rows(c.engine, event)
+    )
     assert len(await jobs(c)) == 1
     await c.flush()
     (job,) = await jobs(c)
