@@ -214,6 +214,11 @@ async def present(connection, owner, screen, *, finalize=None, replace=False):
             if button.disabled:
                 buttons.append({"text": caption(button.display_text), "disabled": {}})
                 continue
+            if button.url is not None:
+                buttons.append(
+                    {"text": caption(button.display_text), "url": button.url}
+                )
+                continue
             editor_id = screen.editor["id"] if screen.editor else None
             identity = (
                 editor_id,

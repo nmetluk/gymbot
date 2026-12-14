@@ -15,6 +15,7 @@ class Button:
     relaxed: bool = False
     disabled: bool = False
     entity: bool = False
+    url: str | None = None
 
     @property
     def display_text(self):
