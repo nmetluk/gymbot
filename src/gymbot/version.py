@@ -1,4 +1,4 @@
 """Версии исполняемого сервиса и требуемой структуры БД."""
 
-SERVICE_VERSION = "0.7.23"
-DATABASE_REVISION = "0010_bot_cleanup"
+SERVICE_VERSION = "0.8.0"
+DATABASE_REVISION = "0011_exercise_chart"

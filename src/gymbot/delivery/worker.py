@@ -525,6 +525,16 @@ class Worker:
                 )
             if identifier is None:
                 return True
+            if job["kind"] == "chart":
+                from gymbot.reports.exercise_chart import render_png
+
+                try:
+                    job["photo"] = await asyncio.to_thread(
+                        render_png, job["chart_payload"]
+                    )
+                except Exception:
+                    await self._return_unstarted(job, "chart_render_failed")
+                    return True
             return await self._dispatch_prepared(
                 job, identifier, claimed["dispatch_not_before"]
             )
@@ -600,6 +610,9 @@ class Worker:
                 if bad == "suppressed_restore":
                     self.lifecycle.fenced = True
                 await settle(c, job, bad, now, "unstarted_fence")
+                return
+            if reason == "chart_render_failed":
+                await settle(c, job, "failed", now, reason)
                 return
             await self._defer(
                 c, job, now, max(common["next_at"], common["paused_until"]), reason
@@ -763,6 +776,7 @@ class Worker:
                             job["target_message_id"],
                             job["entities"],
                             job["keyboard_only"],
+                            photo=job.get("photo"),
                         )
                     ),
                     10,
